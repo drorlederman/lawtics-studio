@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { normalize, type Classification } from '../src/documents/classify';
+import { docTypesFor } from '../src/documents/doctypes';
+import { rtfToText } from '../src/documents/extract';
+import { mergeClassification } from '../src/documents/merge';
+
+const base: Classification = {
+  title: 'כתב תביעה',
+  docType: 'כתב תביעה',
+  docDate: '2026-03-01',
+  party: 'התובע',
+  topics: ['חוזים'],
+  summary: 'תקציר',
+  events: [],
+};
+
+describe('rtfToText', () => {
+  it('decodes hex and unicode escapes and paragraphs', () => {
+    const rtf = String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 abc\par \u1513?\u1500?\u1493?\u1501?}`;
+    const out = rtfToText(rtf);
+    expect(out).toContain('abc');
+    expect(out).toContain('שלום');
+  });
+});
+
+describe('normalize', () => {
+  it('falls back to אחר for unknown types and drops bad dates', () => {
+    const n = normalize(
+      { ...base, docType: 'משהו', docDate: '1/3/2026', events: [{ date: 'x', description: 'a' }, { date: '2026-01-02', description: ' דיון ' }] },
+      docTypesFor('private'),
+    );
+    expect(n.docType).toBe('אחר');
+    expect(n.docDate).toBe('');
+    expect(n.events).toEqual([{ date: '2026-01-02', description: 'דיון' }]);
+  });
+});
+
+describe('mergeClassification', () => {
+  it('fills everything when there is no manual override', () => {
+    expect(mergeClassification({ title: 'old' }, base)).toMatchObject({ title: 'כתב תביעה', docType: 'כתב תביעה', topics: ['חוזים'] });
+  });
+  it('keeps manual fields but fills empty ones', () => {
+    const out = mergeClassification({ manualOverride: true, title: 'שלי', docType: 'הסכם', topics: ['x'] }, base);
+    expect(out.title).toBeUndefined();
+    expect(out.docType).toBeUndefined();
+    expect(out.topics).toBeUndefined();
+    expect(out.docDate).toBe('2026-03-01');
+    expect(out.summary).toBe('תקציר');
+  });
+});

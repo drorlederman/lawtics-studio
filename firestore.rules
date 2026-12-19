@@ -165,7 +165,11 @@ service cloud.firestore {
             && isString(request.resource.data.name, 500)
             && request.resource.data.storagePath is string
             && request.resource.data.storagePath.matches(
-                 '^orgs/' + orgId + '/cases/' + caseId + '/documents/[^/]+$');
+                 '^orgs/' + orgId + '/cases/' + caseId + '/documents/[^/]+$')
+            // שדות שהשרת ממלא (טקסט, תקציר, עיבוד) לא נכתבים מהלקוח
+            && request.resource.data.keys().hasOnly(['name', 'storagePath', 'contentType', 'size',
+                 'uploadedBy', 'uploadedAt', 'status', 'versionOf', 'version',
+                 'title', 'docType', 'docDate', 'party', 'topics']);
           // תיקון ידני של סיווג
           allow update: if canEditCase(orgId, caseId)
             && onlyChanges(['docType', 'docDate', 'party', 'topics', 'title', 'manualOverride', 'updatedAt']);

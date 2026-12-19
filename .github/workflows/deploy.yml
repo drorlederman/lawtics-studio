@@ -57,6 +57,8 @@ jobs:
           BOOTSTRAP_ADMIN_EMAILS=${{ vars.BOOTSTRAP_ADMIN_EMAILS }}
           ENFORCE_APP_CHECK=${{ vars.ENFORCE_APP_CHECK || 'false' }}
           EOF
+      - name: Enable document processing APIs
+        run: gcloud services enable documentai.googleapis.com aiplatform.googleapis.com --project "$PROJECT_ID" || echo "::warning::Could not enable Document AI / Vertex AI APIs (enable them manually)"
       - name: Deploy
         run: npx firebase deploy --project "$PROJECT_ID" --only firestore,storage,functions,hosting --non-interactive --force
       # TOTP, מדיניות סיסמאות והגנה מפני גילוי כתובות. אידמפוטנטי.

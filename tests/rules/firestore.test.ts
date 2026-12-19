@@ -181,6 +181,11 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertFails(addDoc(col, newDoc('partner')));
     await assertFails(addDoc(col, { ...newDoc('editor'), status: 'processed' }));
     await assertFails(addDoc(col, newDoc('editor', `${ORG}/cases/other`)));
+    // שדות שרת אסורים ביצירה
+    await assertFails(addDoc(col, { ...newDoc('editor'), textPath: `${ORG}/cases/other/generated/text/x.txt` }));
+    await assertFails(addDoc(col, { ...newDoc('editor'), summary: 'מזויף' }));
+    // גרסה חדשה עם סיווג בירושה מותרת
+    await assertSucceeds(addDoc(col, { ...newDoc('editor'), versionOf: 'd1', version: 2, docType: 'בקשה', topics: ['x'] }));
   });
 
   it('צופה לא מעלה מסמכים', async () => {

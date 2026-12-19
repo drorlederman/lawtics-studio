@@ -71,3 +71,7 @@ export const wouldRemoveLastAdmin = (
 };
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+/** עריכת תיק: הרשאת owner/editor בתיק, ולא צופה ברמת הארגון. זהה ל-canEditCase בכללים. */
+export const canEditCase = (m: Member | undefined | null, caseRole: CaseRole | string | undefined | null) =>
+  isActive(m) && m.role !== 'viewer' && (caseRole === 'owner' || caseRole === 'editor');

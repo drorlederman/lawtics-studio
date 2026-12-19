@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canCreateCase,
+  canEditCase,
   canManageMembers,
   canShareCase,
   caseRoleAllowed,
@@ -58,4 +59,15 @@ describe('last admin protection', () => {
 
 it('normalizes emails', () => {
   expect(normalizeEmail('  Dror@Example.COM ')).toBe('dror@example.com');
+});
+
+describe('canEditCase', () => {
+  it('matches the rules: case editor/owner, not an org viewer', () => {
+    expect(canEditCase({ role: 'editor', status: 'active' }, 'editor')).toBe(true);
+    expect(canEditCase({ role: 'partner', status: 'active' }, 'owner')).toBe(true);
+    expect(canEditCase({ role: 'viewer', status: 'active' }, 'editor')).toBe(false);
+    expect(canEditCase({ role: 'admin', status: 'active' }, undefined)).toBe(false);
+    expect(canEditCase({ role: 'editor', status: 'suspended' }, 'editor')).toBe(false);
+    expect(canEditCase({ role: 'editor', status: 'active' }, 'viewer')).toBe(false);
+  });
 });
