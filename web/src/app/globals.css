@@ -429,3 +429,35 @@ dl.details dd { margin: 0; }
   color: #1f3a5f;
   font-variant-numeric: tabular-nums;
 }
+
+/* חיפוש בתיק */
+.search-row {
+  display: flex;
+  gap: 8px;
+}
+.search-row input {
+  flex: 1;
+}
+.search-results ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.search-results li {
+  background: #fff;
+  border: 1px solid #e3dfd5;
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.search-results .link-btn {
+  font-weight: 600;
+  margin-inline-end: 8px;
+}
+.snippet {
+  margin: 6px 0 0;
+  font-size: 0.88rem;
+  color: #3d4656;
+  line-height: 1.5;
+}
