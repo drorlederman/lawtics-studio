@@ -63,3 +63,21 @@ gcloud firestore backups schedules create --database='(default)' --recurrence=da
 ```bash
 gcloud storage buckets update gs://lawtics-studio.firebasestorage.app --cors-file=storage.cors.json
 ```
+
+## הרשאות חד-פעמיות לעיבוד מסמכים
+
+חשבון הפריסה לא יכול לשנות IAM ולא להפעיל ממשקי API, ולכן את אלה מריצים פעם אחת ב-Cloud Shell (מחליפים את מספר הפרויקט):
+
+```bash
+P=lawtics-studio; N=626703065046
+gcloud services enable documentai.googleapis.com aiplatform.googleapis.com --project $P
+# כללי Storage שבודקים את Firestore (הרשאה לתיק)
+gcloud projects add-iam-policy-binding $P --member=serviceAccount:service-$N@gcp-sa-firebasestorage.iam.gserviceaccount.com --role=roles/firebaserules.firestoreServiceAgent --condition=None
+# טריגרים של Firestore (Eventarc)
+gcloud projects add-iam-policy-binding $P --member=serviceAccount:service-$N@gcp-sa-pubsub.iam.gserviceaccount.com --role=roles/iam.serviceAccountTokenCreator --condition=None
+for R in run.invoker eventarc.eventReceiver documentai.editor aiplatform.user; do
+  gcloud projects add-iam-policy-binding $P --member=serviceAccount:$N-compute@developer.gserviceaccount.com --role=roles/$R --condition=None
+done
+```
+
+בנוסף, ב-Vertex AI Model Garden מפעילים את Claude Haiku 5.5 ואת Claude Opus 5.5.
