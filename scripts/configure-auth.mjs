@@ -1,5 +1,5 @@
 // מגדיר את Identity Platform בפרויקט: אימות דו-שלבי TOTP, ומדיניות סיסמאות.
-// שימוש:  GOOGLE_CLOUD_PROJECT=lawtics-studio-dev node scripts/configure-auth.mjs
+// שימוש:  GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/configure-auth.mjs
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 

@@ -1,7 +1,7 @@
 {
   "projects": {
-    "default": "lawtics-studio-dev",
-    "dev": "lawtics-studio-dev",
+    "default": "lawtics-studio",
+    "dev": "lawtics-studio",
     "prod": "lawtics-studio-prod"
   }
 }

@@ -1,5 +1,5 @@
 // מעניק הרשאת מנהל מערכת (יצירת ארגונים) למשתמש קיים.
-// שימוש:  GOOGLE_CLOUD_PROJECT=lawtics-studio-dev node scripts/grant-platform-admin.mjs you@example.com
+// שימוש:  GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/grant-platform-admin.mjs you@example.com
 // נדרשות הרשאות admin לפרויקט (gcloud auth application-default login).
 // מול האמולטור: FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GOOGLE_CLOUD_PROJECT=demo-lawtics ...
 import { initializeApp } from 'firebase-admin/app';

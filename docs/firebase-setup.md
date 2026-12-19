@@ -1,6 +1,6 @@
 # הקמת סביבות Firebase
 
-שתי סביבות נפרדות: `lawtics-studio-dev` ו-`lawtics-studio-prod` (השמות ב-`.firebaserc`; אפשר לשנות).
+שתי סביבות נפרדות: `lawtics-studio` (פיתוח, קיים) ו-`lawtics-studio-prod` (ייצור, עוד לא נוצר). השמות ב-`.firebaserc`.
 לכל סביבה:
 
 ## 1. פרויקט ושירותים
@@ -18,7 +18,7 @@
 
 ```bash
 gcloud auth application-default login
-GOOGLE_CLOUD_PROJECT=lawtics-studio-dev node scripts/configure-auth.mjs
+GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/configure-auth.mjs
 ```
 
 מפעיל TOTP, מדיניות סיסמאות (12 תווים לפחות) והגנה מפני חשיפת מיילים קיימים.
@@ -43,7 +43,7 @@ GOOGLE_CLOUD_PROJECT=lawtics-studio-dev node scripts/configure-auth.mjs
 ## 5. מנהל המערכת הראשון
 
 1. נרשמים לאפליקציה עם המייל שב-`BOOTSTRAP_ADMIN_EMAILS` (דרך `/invite`), מאמתים מייל ומגדירים אימות דו-שלבי.
-2. `GOOGLE_CLOUD_PROJECT=lawtics-studio-dev node scripts/grant-platform-admin.mjs <email>`
+2. `GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/grant-platform-admin.mjs <email>`
 3. נכנסים מחדש, ויוצרים את הארגון הראשון במסך "ארגונים".
 
 ## 6. גיבוי
