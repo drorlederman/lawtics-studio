@@ -40,6 +40,8 @@ GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/configure-auth.mjs
 | `BOOTSTRAP_ADMIN_EMAILS` | המייל של מנהל המערכת הראשון |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT` | Workload Identity Federation לחשבון שירות עם הרשאות Firebase Admin (בלי מפתח JSON) |
 
+לבסוף מגדירים משתנה ברמת הריפו `DEPLOY_ENABLED=true`. עד אז הפריסה האוטומטית מדולגת.
+
 ## 5. מנהל המערכת הראשון
 
 1. נרשמים לאפליקציה עם המייל שב-`BOOTSTRAP_ADMIN_EMAILS` (דרך `/invite`), מאמתים מייל ומגדירים אימות דו-שלבי.
