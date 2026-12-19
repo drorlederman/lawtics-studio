@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { collection, getDocs, orderBy, query } from 'firebase/firestore';
 import { AppShell } from '@/components/AppShell';
 import { useAuth } from '@/lib/auth';
-import { call } from '@/lib/firebase';
+import { call, firebase } from '@/lib/firebase';
 import {
   CASE_TYPE_LABELS,
   LEGAL_FIELDS,
@@ -25,6 +26,7 @@ interface CreateCaseReq {
   court?: string;
   judge?: string;
   parties: { name: string; role: string }[];
+  clientId?: string;
 }
 const createCase = call<CreateCaseReq, { caseId: string }>('createCase');
 
@@ -41,8 +43,23 @@ function NewCaseForm() {
   const [judge, setJudge] = useState('');
   const [tags, setTags] = useState('');
   const [parties, setParties] = useState([{ name: '', role: '' }]);
+  const params = useSearchParams();
+  const [clientId, setClientId] = useState(params.get('client') ?? '');
+  const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const canCreate = currentOrg?.role === 'admin' || currentOrg?.role === 'partner';
+
+  useEffect(() => {
+    if (!currentOrg || !canCreate) return;
+    let alive = true;
+    getDocs(query(collection(firebase().db, 'orgs', currentOrg.orgId, 'clients'), orderBy('name')))
+      .then((s) => alive && setClients(s.docs.map((d) => ({ id: d.id, name: d.get('name') as string }))))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [currentOrg, canCreate]);
 
   if (!currentOrg) return null;
   if (currentOrg.role !== 'admin' && currentOrg.role !== 'partner') {
@@ -68,6 +85,7 @@ function NewCaseForm() {
           .map((t) => t.trim())
           .filter(Boolean),
         parties: parties.filter((p) => p.name.trim()).map((p) => ({ name: p.name.trim(), role: p.role.trim() })),
+        clientId: clientId || undefined,
       });
       router.push(`/cases/view?id=${encodeURIComponent(caseId)}`);
     } catch (err) {
@@ -113,6 +131,17 @@ function NewCaseForm() {
             </select>
           </label>
         </div>
+        {clients.length > 0 && (
+          <label className="field">
+            <span>שיוך ללקוח (לא חובה)</span>
+            <select value={clientId} onChange={(e) => setClientId(e.target.value)}>
+              <option value="">ללא שיוך</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="row">
           <label className="field">
             <span>מספר הליך</span>
@@ -168,7 +197,9 @@ function NewCaseForm() {
 export default function NewCasePage() {
   return (
     <AppShell>
-      <NewCaseForm />
+      <Suspense>
+        <NewCaseForm />
+      </Suspense>
     </AppShell>
   );
 }

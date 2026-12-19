@@ -57,6 +57,21 @@ export interface Member {
   status: 'active' | 'suspended';
 }
 
+export interface Deadline {
+  date: string; // YYYY-MM-DD
+  title: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  idNumber?: string;
+  phone?: string;
+  email?: string;
+  notes?: string;
+  createdBy: string;
+}
+
 export interface CaseDoc {
   id: string;
   orgId: string;
@@ -70,6 +85,9 @@ export interface CaseDoc {
   judge?: string;
   parties?: { name: string; role: string }[];
   status: string;
+  clientId?: string;
+  deadlines?: Deadline[];
+  notes?: string;
   updatedAt?: unknown;
   myRole: CaseRole;
 }
