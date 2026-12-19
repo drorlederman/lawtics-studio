@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -13,7 +14,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { deleteObject, getBlob, ref, uploadBytesResumable } from 'firebase/storage';
-import { firebase } from './firebase';
+import { call, firebase } from './firebase';
 import type { Track } from './types';
 
 export type DocStatus = 'uploaded' | 'processing' | 'ready' | 'failed';
@@ -33,6 +34,9 @@ export interface CaseDocument {
   party?: string;
   topics?: string[];
   summary?: string;
+  pageCount?: number;
+  processingError?: string;
+  extraction?: { method: string; chars: number; note?: string };
   manualOverride?: boolean;
   versionOf?: string; // מזהה המסמך הראשון בשרשרת הגרסאות
   version?: number;
@@ -105,6 +109,37 @@ export async function listDocuments(orgId: string, caseId: string): Promise<Case
  * העלאה: קודם הקובץ ל-Storage, ואז רשומת המסמך ב-Firestore (סטטוס uploaded).
  * העיבוד (חילוץ טקסט, OCR, סיווג) מתבצע בשרת ומעדכן את הסטטוס.
  */
+/** מעקב חי אחרי מסמכי התיק, כדי שסטטוס העיבוד והסיווג יתעדכנו בלי רענון */
+export function watchDocuments(
+  orgId: string,
+  caseId: string,
+  onData: (docs: CaseDocument[]) => void,
+  onError: (e: unknown) => void,
+) {
+  return onSnapshot(
+    query(colRef(orgId, caseId), orderBy('uploadedAt', 'desc')),
+    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CaseDocument, 'id'>) }))),
+    onError,
+  );
+}
+
+export const reprocessDocument = call<{ orgId: string; caseId: string; docId: string }, { status: string }>(
+  'reprocessDocument',
+);
+
+export interface TimelineEvent {
+  id: string;
+  date: string;
+  description: string;
+  sourceDocId?: string;
+}
+
+export async function listTimeline(orgId: string, caseId: string): Promise<TimelineEvent[]> {
+  const db = firebase().db;
+  const snap = await getDocs(query(collection(db, `orgs/${orgId}/cases/${caseId}/timeline`), orderBy('date')));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TimelineEvent, 'id'>) }));
+}
+
 export async function uploadDocument(
   orgId: string,
   caseId: string,

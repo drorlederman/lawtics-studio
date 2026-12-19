@@ -3,7 +3,9 @@
   "private": true,
   "main": "lib/index.js",
   "type": "commonjs",
-  "engines": { "node": "22" },
+  "engines": {
+    "node": "22"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -11,8 +13,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@anthropic-ai/vertex-sdk": "^1.2.2",
+    "@google-cloud/documentai": "^10.4.1",
     "firebase-admin": "^13.5.1",
     "firebase-functions": "^7.4.1",
+    "mammoth": "^1.13.1",
+    "pdf-lib": "^1.17.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

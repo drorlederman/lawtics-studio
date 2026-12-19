@@ -8,12 +8,13 @@ import { AppShell } from '@/components/AppShell';
 import { CaseDetails, DeadlineBadge } from '@/components/case/CaseDetails';
 import { Documents } from '@/components/case/Documents';
 import { Sharing } from '@/components/case/Sharing';
+import { Timeline } from '@/components/case/Timeline';
 import { useAuth } from '@/lib/auth';
 import { getCase } from '@/lib/cases';
 import { firebase } from '@/lib/firebase';
 import { CASE_ROLE_LABELS, CASE_TYPE_LABELS, TRACK_LABELS, errorMessage, type CaseDoc } from '@/lib/types';
 
-type Tab = 'documents' | 'details' | 'sharing';
+type Tab = 'documents' | 'timeline' | 'details' | 'sharing';
 
 function CaseView() {
   const params = useSearchParams();
@@ -60,6 +61,7 @@ function CaseView() {
   const canShare = c.myRole === 'owner' && (currentOrg?.role === 'admin' || currentOrg?.role === 'partner');
   const tabs: { id: Tab; label: string }[] = [
     { id: 'documents', label: 'מסמכים' },
+    { id: 'timeline', label: 'ציר זמן' },
     { id: 'details', label: 'פרטים ומועדים' },
     ...(canShare ? [{ id: 'sharing' as Tab, label: 'שיתוף' }] : []),
   ];
@@ -116,6 +118,7 @@ function CaseView() {
 
       <div role="tabpanel">
         {tab === 'documents' && <Documents c={c} />}
+        {tab === 'timeline' && <Timeline c={c} />}
         {tab === 'details' && <CaseDetails c={c} clientName={clientName} onChange={(p) => setC({ ...c, ...p })} />}
         {tab === 'sharing' && canShare && <Sharing c={c} />}
       </div>

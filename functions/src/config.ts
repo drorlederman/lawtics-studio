@@ -18,3 +18,12 @@ export const ENFORCE_APP_CHECK = defineBoolean('ENFORCE_APP_CHECK', { default: t
 export const INVITE_TTL_DAYS = 7;
 
 export const isEmulator = () => process.env.FUNCTIONS_EMULATOR === 'true';
+
+/** אזור Document AI (OCR). 'eu' כדי שהמסמכים יעובדו באירופה. */
+export const DOCAI_LOCATION = defineString('DOCAI_LOCATION', { default: 'eu' });
+
+/** אזור Claude ב-Vertex AI. 'eu' הוא אזור-על אירופי (שמירת נתונים באירופה). */
+export const VERTEX_REGION = defineString('VERTEX_REGION', { default: 'eu' });
+
+/** מודל הסיווג (לפי האפיון: Haiku לסיווג המוני). */
+export const CLASSIFY_MODEL = defineString('CLASSIFY_MODEL', { default: 'claude-haiku-5-5' });

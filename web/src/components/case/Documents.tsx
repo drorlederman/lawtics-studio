@@ -10,9 +10,10 @@ import {
   downloadDocument,
   formatSize,
   groupVersions,
-  listDocuments,
+  reprocessDocument,
   updateClassification,
   uploadDocument,
+  watchDocuments,
   type CaseDocument,
 } from '@/lib/documents';
 import { errorMessage, type CaseDoc } from '@/lib/types';
@@ -143,24 +144,19 @@ export function Documents({ c }: { c: CaseDoc }) {
   const [editing, setEditing] = useState<CaseDocument | null>(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const versionInput = useRef<HTMLInputElement>(null);
   const versionTarget = useRef<{ root: string; next: number; from: CaseDocument } | null>(null);
 
   const canEdit = c.myRole === 'owner' || c.myRole === 'editor';
   const canDelete = c.myRole === 'owner';
-  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  // מעקב חי מעדכן את הרשימה; אין צורך בטעינה מחדש
+  const reload = useCallback(() => {}, []);
 
-  useEffect(() => {
-    let alive = true;
-    listDocuments(c.orgId, c.id)
-      .then((d) => alive && setDocs(d))
-      .catch((e) => alive && setError(errorMessage(e)));
-    return () => {
-      alive = false;
-    };
-  }, [c.orgId, c.id, version]);
+  useEffect(
+    () => watchDocuments(c.orgId, c.id, setDocs, (e) => setError(errorMessage(e))),
+    [c.orgId, c.id],
+  );
 
   const groups = useMemo(() => groupVersions(docs ?? []), [docs]);
   const usedTypes = useMemo(
@@ -200,6 +196,14 @@ export function Documents({ c }: { c: CaseDoc }) {
     try {
       await deleteDocument(c.orgId, c.id, d);
       reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function onReprocess(d: CaseDocument) {
+    try {
+      await reprocessDocument({ orgId: c.orgId, caseId: c.id, docId: d.id });
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -330,8 +334,15 @@ export function Documents({ c }: { c: CaseDoc }) {
                   {d.docDate && <span>{fmtDate(d.docDate)}</span>}
                   {d.party && <span>{d.party}</span>}
                   <span>{formatSize(d.size)}</span>
-                  <span className={`status status-${d.status}`}>{STATUS_LABELS[d.status] ?? d.status}</span>
+                  {d.pageCount ? <span>{d.pageCount} עמ׳</span> : null}
+                  <span className={`status status-${d.status}`} title={d.processingError === 'classification-failed' ? 'הסיווג האוטומטי נכשל' : d.processingError ? 'חילוץ הטקסט נכשל' : undefined}>
+                    {STATUS_LABELS[d.status] ?? d.status}
+                  </span>
                 </div>
+                {d.summary && <p className="doc-summary">{d.summary}</p>}
+                {d.status === 'ready' && d.extraction?.method === 'none' && (
+                  <p className="muted small">לא ניתן לחלץ טקסט מסוג קובץ זה. מומלץ להעלות PDF או DOCX.</p>
+                )}
                 {d.topics && d.topics.length > 0 && (
                   <div className="doc-topics">
                     {d.topics.map((t) => (
@@ -368,6 +379,11 @@ export function Documents({ c }: { c: CaseDoc }) {
                 {canEdit && (
                   <button className="btn btn-secondary btn-sm" onClick={() => setEditing(d)}>
                     סיווג
+                  </button>
+                )}
+                {canEdit && d.status === 'failed' && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => void onReprocess(d)}>
+                    עיבוד חוזר
                   </button>
                 )}
                 {canEdit && (
