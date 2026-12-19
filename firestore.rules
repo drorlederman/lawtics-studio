@@ -1,0 +1,225 @@
+rules_version = '2';
+
+// Lawtics Studio: כללי אבטחה ל-Firestore
+//
+// עקרונות:
+// 1. כל גישה דורשת משתמש מחובר, עם מייל מאומת ואימות דו-שלבי בכניסה הנוכחית.
+// 2. חברות בארגון מאפשרת לראות את הארגון ואת חבריו, אבל לא תיקים.
+// 3. גישה לתיק ניתנת במפורש (orgs/{orgId}/cases/{caseId}/access/{uid}),
+//    ולא נגזרת מתפקיד בארגון. גם מנהל ארגון לא רואה תיק שלא שותף איתו ("חומות סיניות").
+// 4. פעולות רגישות (יצירת ארגון, הזמנות, תפקידים, פתיחת תיק ושיתוף) עוברות דרך
+//    Cloud Functions בלבד, שכותבות גם ליומן הפעולות.
+// 5. ברירת המחדל היא חסימה.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- פונקציות עזר ----------
+
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.get('sign_in_second_factor', null) != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function memberPath(orgId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/members/$(uid());
+    }
+
+    function membership(orgId) {
+      return get(memberPath(orgId)).data;
+    }
+
+    function isActiveMember(orgId) {
+      return signedIn()
+        && exists(memberPath(orgId))
+        && membership(orgId).status == 'active';
+    }
+
+    function orgRole(orgId) {
+      return membership(orgId).role;
+    }
+
+    function isOrgAdmin(orgId) {
+      return isActiveMember(orgId) && orgRole(orgId) == 'admin';
+    }
+
+    function isPartnerOrAdmin(orgId) {
+      return isActiveMember(orgId) && orgRole(orgId) in ['admin', 'partner'];
+    }
+
+    function accessPath(orgId, caseId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/cases/$(caseId)/access/$(uid());
+    }
+
+    // הרשאת תיק: owner (אחראי תיק), editor (עורך), viewer (צופה)
+    function hasCaseAccess(orgId, caseId) {
+      return isActiveMember(orgId) && exists(accessPath(orgId, caseId));
+    }
+
+    function caseRole(orgId, caseId) {
+      return get(accessPath(orgId, caseId)).data.role;
+    }
+
+    function canEditCase(orgId, caseId) {
+      return hasCaseAccess(orgId, caseId)
+        && caseRole(orgId, caseId) in ['owner', 'editor']
+        // צופה בארגון לא יכול לערוך גם אם קיבל בטעות הרשאת עורך בתיק
+        && orgRole(orgId) != 'viewer';
+    }
+
+    function isCaseOwner(orgId, caseId) {
+      return hasCaseAccess(orgId, caseId) && caseRole(orgId, caseId) == 'owner';
+    }
+
+    function onlyChanges(allowed) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
+    }
+
+    function isString(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    // ---------- משתמשים ----------
+
+    match /users/{userId} {
+      allow read: if signedIn() && uid() == userId;
+      // המסמך נוצר בשרת; המשתמש יכול לעדכן רק שדות תצוגה והגדרות
+      allow update: if signedIn() && uid() == userId
+        && onlyChanges(['displayName', 'settings', 'updatedAt']);
+      allow create, delete: if false;
+
+      // פרופיל סגנון ודוגמאות כתיבה אישיות: שייכים למשתמש בלבד
+      match /styleProfile/{docId} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
+      match /styleSamples/{sampleId} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
+    }
+
+    // תור מיילים: שרת בלבד
+    match /mail/{mailId} {
+      allow read, write: if false;
+    }
+
+    // ספרייה כללית: קריאה לכל משתמש מאומת, כתיבה רק מהשרת (אחרי השחרה ואישור)
+    match /globalLibrary/{exampleId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ---------- ארגונים ----------
+
+    match /orgs/{orgId} {
+      allow read: if isActiveMember(orgId);
+      allow update: if isOrgAdmin(orgId) && onlyChanges(['name', 'settings', 'updatedAt']);
+      allow create, delete: if false;
+
+      match /members/{memberId} {
+        allow read: if isActiveMember(orgId);
+        allow write: if false; // דרך Cloud Functions בלבד
+      }
+
+      // הזמנות ממתינות: מנהל ארגון רואה (בלי הטוקן עצמו, רק hash), כתיבה מהשרת
+      match /invites/{inviteId} {
+        allow read: if isOrgAdmin(orgId);
+        allow write: if false;
+      }
+
+      // תיקי לקוח: שותפים ומנהלים
+      match /clients/{clientId} {
+        allow read: if isPartnerOrAdmin(orgId);
+        allow create: if isPartnerOrAdmin(orgId)
+          && request.resource.data.createdBy == uid()
+          && isString(request.resource.data.name, 300);
+        allow update: if isPartnerOrAdmin(orgId)
+          && request.resource.data.createdBy == resource.data.createdBy;
+        allow delete: if false;
+      }
+
+      match /cases/{caseId} {
+        allow read: if hasCaseAccess(orgId, caseId);
+        // פתיחת תיק דרך createCase בלבד, כדי שהרשאת האחראי ותיעוד הפעולה ייכתבו יחד
+        allow create, delete: if false;
+        allow update: if canEditCase(orgId, caseId)
+          && onlyChanges(['title', 'field', 'tags', 'parties', 'caseNumber', 'court',
+                          'judge', 'deadlines', 'status', 'clientId', 'notes', 'updatedAt']);
+
+        match /access/{accessUid} {
+          // משתמש רואה את ההרשאה שלו; אחראי תיק רואה את כל ההרשאות
+          allow read: if (isActiveMember(orgId) && uid() == accessUid)
+            || isCaseOwner(orgId, caseId);
+          allow write: if false; // shareCase / unshareCase
+        }
+
+        match /documents/{docId} {
+          allow read: if hasCaseAccess(orgId, caseId);
+          allow create: if canEditCase(orgId, caseId)
+            && request.resource.data.uploadedBy == uid()
+            && request.resource.data.status == 'uploaded'
+            && isString(request.resource.data.name, 500)
+            && request.resource.data.storagePath is string
+            && request.resource.data.storagePath.matches(
+                 '^orgs/' + orgId + '/cases/' + caseId + '/documents/[^/]+$');
+          // תיקון ידני של סיווג
+          allow update: if canEditCase(orgId, caseId)
+            && onlyChanges(['docType', 'docDate', 'party', 'topics', 'title', 'manualOverride', 'updatedAt']);
+          allow delete: if isCaseOwner(orgId, caseId);
+        }
+
+        match /drafts/{draftId} {
+          allow read: if hasCaseAccess(orgId, caseId);
+          allow create: if canEditCase(orgId, caseId)
+            && request.resource.data.createdBy == uid();
+          allow update: if canEditCase(orgId, caseId)
+            && request.resource.data.createdBy == resource.data.createdBy;
+          allow delete: if isCaseOwner(orgId, caseId);
+        }
+
+        match /timeline/{eventId} {
+          allow read: if hasCaseAccess(orgId, caseId);
+          allow write: if false;
+        }
+      }
+
+      // ספריית דוגמאות של הארגון
+      match /library/{exampleId} {
+        allow read: if isActiveMember(orgId);
+        allow create: if isActiveMember(orgId) && orgRole(orgId) != 'viewer'
+          && request.resource.data.authorUid == uid();
+        allow update: if isActiveMember(orgId)
+          && (resource.data.authorUid == uid() || orgRole(orgId) == 'admin')
+          && request.resource.data.authorUid == resource.data.authorUid;
+        allow delete: if isActiveMember(orgId)
+          && (resource.data.authorUid == uid() || orgRole(orgId) == 'admin');
+      }
+
+      match /templates/{templateId} {
+        allow read: if isActiveMember(orgId);
+        allow write: if isOrgAdmin(orgId);
+      }
+
+      // יומן פעולות: נכתב רק מהשרת, נקרא רק על ידי מנהל ארגון
+      match /audit/{eventId} {
+        allow read: if isOrgAdmin(orgId);
+        allow write: if false;
+      }
+    }
+
+    // "התיקים שלי": שאילתת collection group על ההרשאות של המשתמש עצמו בלבד.
+    // מחזירה רק מזהי תיקים; קריאת התיק עצמו עדיין דורשת חברות פעילה.
+    match /{path=**}/access/{accessUid} {
+      allow list: if signedIn() && resource.data.uid == uid();
+    }
+
+    // כל השאר חסום
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
