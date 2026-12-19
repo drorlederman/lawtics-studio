@@ -55,3 +55,11 @@ gcloud firestore backups schedules create --database='(default)' --recurrence=da
 ```
 
 ומפעילים Object Versioning על ה-bucket של Storage.
+
+## CORS ל-Storage
+
+הורדת מסמכים מהדפדפן (`getBlob`) דורשת הגדרת CORS על ה-bucket. פעם אחת לכל סביבה:
+
+```bash
+gcloud storage buckets update gs://lawtics-studio.firebasestorage.app --cors-file=storage.cors.json
+```

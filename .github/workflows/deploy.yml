@@ -62,3 +62,6 @@ jobs:
       # TOTP, מדיניות סיסמאות והגנה מפני גילוי כתובות. אידמפוטנטי.
       - name: Configure Identity Platform
         run: GOOGLE_CLOUD_PROJECT="$PROJECT_ID" node scripts/configure-auth.mjs
+      # CORS ל-bucket (נדרש להורדת מסמכים מהדפדפן). לא עוצר את הפריסה אם אין הרשאה.
+      - name: Storage CORS
+        run: gcloud storage buckets update "gs://$PROJECT_ID.firebasestorage.app" --cors-file=storage.cors.json || echo "::warning::Could not set bucket CORS"

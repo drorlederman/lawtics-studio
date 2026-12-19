@@ -20,6 +20,12 @@ const icons = {
     </>
   ),
   org: <path d="M4 20V8l8-4 8 4v12 M9 20v-6h6v6" />,
+  clients: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M9 7V5h6v2" />
+    </>
+  ),
 };
 
 function Icon({ name }: { name: keyof typeof icons }) {
@@ -53,6 +59,12 @@ function Shell({ children }: { children: ReactNode }) {
 
   const items: NavItem[] = [
     { href: '/cases', label: 'תיקים', icon: 'cases' },
+    {
+      href: '/clients',
+      label: 'לקוחות',
+      icon: 'clients',
+      show: currentOrg?.role === 'admin' || currentOrg?.role === 'partner',
+    },
     { href: '/draft', label: 'ניסוח מסמך', icon: 'draft', soon: true },
     { href: '/library', label: 'ספריית דוגמאות', icon: 'library', soon: true },
     { href: '/style', label: 'סגנון הכתיבה שלי', icon: 'style', soon: true },

@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://lawtics-studio.web.app", "https://lawtics-studio.firebaseapp.com", "http://localhost:3000"],
+    "method": ["GET"],
+    "responseHeader": ["Content-Type", "Content-Disposition"],
+    "maxAgeSeconds": 3600
+  }
+]
