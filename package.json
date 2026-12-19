@@ -1,0 +1,25 @@
+{
+  "name": "lawtics-studio",
+  "private": true,
+  "workspaces": [
+    "web",
+    "functions",
+    "tests/rules"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w functions && npm run build -w web",
+    "lint": "npm run lint -w web && npm run lint -w functions",
+    "typecheck": "npm run typecheck -w web && npm run typecheck -w functions",
+    "emulators": "firebase emulators:start --project demo-lawtics",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-lawtics \"npm test -w tests/rules\"",
+    "test:functions": "npm test -w functions",
+    "test:e2e": "firebase emulators:exec --only auth,functions,firestore --project demo-lawtics \"node tests/e2e/flow.mjs\""
+  },
+  "devDependencies": {
+    "firebase-tools": "^16.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,55 @@
+# הקמת סביבות Firebase
+
+שתי סביבות נפרדות: `lawtics-studio` (פיתוח, קיים) ו-`lawtics-studio-prod` (ייצור, עוד לא נוצר). השמות ב-`.firebaserc`.
+לכל סביבה:
+
+## 1. פרויקט ושירותים
+
+1. יוצרים פרויקט ב-[Firebase Console](https://console.firebase.google.com) ומעבירים לתוכנית **Blaze** (נדרש ל-Functions, Identity Platform ו-App Check).
+2. **Authentication** > משדרגים ל-**Identity Platform** (נדרש להרשמה בהזמנה ולאימות דו-שלבי).
+   - Sign-in method: מפעילים Email/Password.
+   - Settings > Authorized domains: מוסיפים את דומיין האפליקציה.
+3. **Firestore**: יוצרים מסד במצב production, באזור `me-west1` (תל אביב).
+4. **Storage**: יוצרים bucket באותו אזור.
+5. **App Check**: רושמים את אפליקציית ה-web עם reCAPTCHA Enterprise, ומעבירים לאכיפה ל-Firestore, Storage ו-Functions אחרי שהאפליקציה עובדת.
+6. מוסיפים Web App ומעתיקים את ההגדרות (apiKey, authDomain, projectId, storageBucket, appId).
+
+## 2. הגדרות זהות
+
+```bash
+gcloud auth application-default login
+GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/configure-auth.mjs
+```
+
+מפעיל TOTP, מדיניות סיסמאות (12 תווים לפחות) והגנה מפני חשיפת מיילים קיימים.
+
+## 3. שליחת מיילים (הזמנות)
+
+מתקינים את התוסף **Trigger Email from Firestore** על האוסף `mail`, עם שרת SMTP של הארגון.
+בלי התוסף ההזמנה עדיין נוצרת, והמנהל מקבל קישור להעביר ידנית.
+
+## 4. פריסה מ-GitHub
+
+ב-GitHub > Settings > Environments יוצרים `dev` ו-`prod` (ב-prod מגדירים required reviewers), ובכל אחת משתנים (Variables):
+
+| משתנה | ערך |
+|---|---|
+| `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_STORAGE_BUCKET`, `FIREBASE_APP_ID` | מהגדרות ה-Web App |
+| `RECAPTCHA_SITE_KEY` | מפתח reCAPTCHA Enterprise |
+| `APP_URL` | כתובת האפליקציה, לקישורי הזמנה |
+| `BOOTSTRAP_ADMIN_EMAILS` | המייל של מנהל המערכת הראשון |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT` | Workload Identity Federation לחשבון שירות עם הרשאות Firebase Admin (בלי מפתח JSON) |
+
+## 5. מנהל המערכת הראשון
+
+1. נרשמים לאפליקציה עם המייל שב-`BOOTSTRAP_ADMIN_EMAILS` (דרך `/invite`), מאמתים מייל ומגדירים אימות דו-שלבי.
+2. `GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/grant-platform-admin.mjs <email>`
+3. נכנסים מחדש, ויוצרים את הארגון הראשון במסך "ארגונים".
+
+## 6. גיבוי
+
+```bash
+gcloud firestore backups schedules create --database='(default)' --recurrence=daily --retention=14d --project=lawtics-studio-prod
+```
+
+ומפעילים Object Versioning על ה-bucket של Storage.

@@ -1,0 +1,89 @@
+rules_version = '2';
+
+// Lawtics Studio: כללי אבטחה ל-Cloud Storage
+// הקבצים מסודרים במבנה מקביל ל-Firestore, וההרשאה נבדקת מול מסמכי החברות וההרשאה לתיק.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.get('sign_in_second_factor', null) != null;
+    }
+
+    function member(orgId) {
+      return firestore.get(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid));
+    }
+
+    function caseAccess(orgId, caseId) {
+      return firestore.get(/databases/(default)/documents/orgs/$(orgId)/cases/$(caseId)/access/$(request.auth.uid));
+    }
+
+    function isActiveMember(orgId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid))
+        && member(orgId).data.status == 'active';
+    }
+
+    function hasCaseAccess(orgId, caseId) {
+      return isActiveMember(orgId)
+        && firestore.exists(/databases/(default)/documents/orgs/$(orgId)/cases/$(caseId)/access/$(request.auth.uid));
+    }
+
+    function canEditCase(orgId, caseId) {
+      return hasCaseAccess(orgId, caseId)
+        && caseAccess(orgId, caseId).data.role in ['owner', 'editor']
+        && member(orgId).data.role != 'viewer';
+    }
+
+    function isCaseOwner(orgId, caseId) {
+      return hasCaseAccess(orgId, caseId) && caseAccess(orgId, caseId).data.role == 'owner';
+    }
+
+    // PDF, Word (חדש וישן), RTF, טקסט ותמונות/סריקות
+    function allowedType() {
+      return request.resource.contentType.matches('application/pdf')
+        || request.resource.contentType.matches('application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document')
+        || request.resource.contentType.matches('application/msword')
+        || request.resource.contentType.matches('application/rtf')
+        || request.resource.contentType.matches('text/plain')
+        || request.resource.contentType.matches('image/(png|jpeg|tiff|heic|webp)');
+    }
+
+    function withinSize() {
+      return request.resource.size > 0 && request.resource.size < 100 * 1024 * 1024;
+    }
+
+    match /orgs/{orgId}/cases/{caseId}/documents/{fileName} {
+      allow read: if hasCaseAccess(orgId, caseId);
+      // קובץ שהועלה לא נדרס; גרסה חדשה נשמרת בשם חדש
+      allow create: if resource == null && canEditCase(orgId, caseId) && allowedType() && withinSize();
+      allow update: if false;
+      allow delete: if isCaseOwner(orgId, caseId);
+    }
+
+    // קבצים שהשרת מייצר (טיוטות Word, טקסט אחרי OCR): קריאה בלבד ללקוח
+    match /orgs/{orgId}/cases/{caseId}/generated/{allPaths=**} {
+      allow read: if hasCaseAccess(orgId, caseId);
+      allow write: if false;
+    }
+
+    match /orgs/{orgId}/library/{fileName} {
+      allow read: if isActiveMember(orgId);
+      allow create: if isActiveMember(orgId) && member(orgId).data.role != 'viewer'
+        && allowedType() && withinSize();
+      allow update, delete: if false;
+    }
+
+    match /users/{userId}/styleSamples/{fileName} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() && request.auth.uid == userId && allowedType() && withinSize();
+      allow update: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

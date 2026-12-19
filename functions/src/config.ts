@@ -1,0 +1,20 @@
+import { defineString, defineBoolean } from 'firebase-functions/params';
+
+/**
+ * אזור הפריסה. me-west1 (תל אביב) נבחר כדי שהנתונים יישארו בישראל.
+ * אם יוחלט אחרת (למשל בגלל זמינות Claude ב-Vertex), משנים כאן ובקובץ ה-web.
+ */
+export const REGION = 'me-west1';
+
+/** מיילים שמורשים להירשם בלי הזמנה (מנהלי המערכת הראשונים), מופרדים בפסיקים. */
+export const BOOTSTRAP_ADMIN_EMAILS = defineString('BOOTSTRAP_ADMIN_EMAILS', { default: '' });
+
+/** כתובת האפליקציה, לבניית קישורי הזמנה. */
+export const APP_URL = defineString('APP_URL', { default: 'http://localhost:3000' });
+
+/** אכיפת App Check בפונקציות. כבוי באמולטור, דלוק בסביבות אמיתיות. */
+export const ENFORCE_APP_CHECK = defineBoolean('ENFORCE_APP_CHECK', { default: true });
+
+export const INVITE_TTL_DAYS = 7;
+
+export const isEmulator = () => process.env.FUNCTIONS_EMULATOR === 'true';

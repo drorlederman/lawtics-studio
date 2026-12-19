@@ -1,0 +1,22 @@
+node_modules/
+.next/
+out/
+functions/lib/
+*.log
+.env
+.env.*
+!.env.example
+!.env.local.example
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.DS_Store
+coverage/
+# מסמכי דוגמה אמיתיים לא נכנסים לריפו
+samples/
+uploads/
+
+# Next.js
+next-env.d.ts
+*.tsbuildinfo
