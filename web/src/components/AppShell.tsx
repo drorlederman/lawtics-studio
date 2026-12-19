@@ -108,12 +108,19 @@ function Shell({ children }: { children: ReactNode }) {
               </select>
             </label>
           ) : null}
-          <span className="user-name">{user?.displayName || user?.email}</span>
-          {currentOrg && (
-            <span className="user-org">
-              {currentOrg.orgName} · {ORG_ROLE_LABELS[currentOrg.role]}
+          <div className="user-chip">
+            <span className="avatar" aria-hidden="true">
+              {(user?.displayName || user?.email || '?').trim().charAt(0).toUpperCase()}
             </span>
-          )}
+            <div>
+              <span className="user-name">{user?.displayName || user?.email}</span>
+              {currentOrg && (
+                <span className="user-org">
+                  {currentOrg.orgName} · {ORG_ROLE_LABELS[currentOrg.role]}
+                </span>
+              )}
+            </div>
+          </div>
           <button className="link-btn" onClick={() => void logout()}>
             יציאה
           </button>

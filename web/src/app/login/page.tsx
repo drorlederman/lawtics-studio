@@ -11,6 +11,7 @@ import {
   type MultiFactorResolver,
 } from 'firebase/auth';
 import { AuthCard } from '@/components/AuthCard';
+import { GoogleButton, OrDivider, signInWithGoogle } from '@/components/GoogleButton';
 import { useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { finishSmsSignIn, startSmsSignIn } from '@/lib/sms-mfa';
@@ -34,12 +35,12 @@ export default function LoginPage() {
     else if (stage === 'needsMfa') router.replace('/mfa');
   }, [stage, router]);
 
-  async function onPassword(e: FormEvent) {
-    e.preventDefault();
+  // כניסה בסיסמה או עם Google; אם לחשבון יש גורם שני, עוברים לשלב הקוד
+  async function attempt(signIn: () => Promise<unknown>) {
     setError('');
     setBusy(true);
     try {
-      await signInWithEmailAndPassword(firebase().auth, email.trim(), password);
+      await signIn();
     } catch (err) {
       const code = (err as { code?: string }).code;
       if (code === 'auth/multi-factor-auth-required') {
@@ -55,6 +56,11 @@ export default function LoginPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function onPassword(e: FormEvent) {
+    e.preventDefault();
+    void attempt(() => signInWithEmailAndPassword(firebase().auth, email.trim(), password));
   }
 
   async function onCode(e: FormEvent) {
@@ -111,6 +117,8 @@ export default function LoginPage() {
 
   return (
     <AuthCard title="כניסה" subtitle="ההרשמה ל-Lawtics Studio היא בהזמנה בלבד">
+      <GoogleButton onClick={() => void attempt(signInWithGoogle)} disabled={busy} />
+      <OrDivider />
       <form className="form" onSubmit={onPassword}>
         <label className="field">
           <span>מייל</span>
@@ -128,8 +136,8 @@ export default function LoginPage() {
           />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="btn" disabled={busy}>כניסה</button>
-        <Link href="/reset-password">שכחתי סיסמה</Link>
+        <button className="btn" disabled={busy}>כניסה עם סיסמה</button>
+        <Link className="auth-link" href="/reset-password">שכחתי סיסמה</Link>
       </form>
       <div id="recaptcha-container" />
     </AuthCard>

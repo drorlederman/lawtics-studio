@@ -5,6 +5,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createUserWithEmailAndPassword, sendEmailVerification, updateProfile } from 'firebase/auth';
 import { AuthCard } from '@/components/AuthCard';
+import { GoogleButton, OrDivider, signInWithGoogle } from '@/components/GoogleButton';
 import { useAuth } from '@/lib/auth';
 import { call, firebase } from '@/lib/firebase';
 import { clearInviteToken, getInviteToken, saveInviteToken } from '@/lib/invite';
@@ -76,6 +77,19 @@ function InviteFlow() {
     }
   }
 
+  // Google: המייל כבר מאומת. beforeCreate בודק שיש הזמנה לכתובת, ואז ממשיכים להגדרת אימות דו-שלבי
+  async function google() {
+    setError('');
+    setBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (joined) {
     return (
       <AuthCard title="ברוכים הבאים" subtitle={`הצטרפתם לארגון ${joined}`}>
@@ -103,6 +117,8 @@ function InviteFlow() {
 
   return (
     <AuthCard title="הוזמנתם ל-Lawtics Studio" subtitle="צרו חשבון עם כתובת המייל שאליה נשלחה ההזמנה">
+      <GoogleButton onClick={() => void google()} disabled={busy} label="הצטרפות עם Google" />
+      <OrDivider />
       <form className="form" onSubmit={signup}>
         <label className="field">
           <span>שם מלא</span>

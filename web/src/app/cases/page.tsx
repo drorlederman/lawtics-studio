@@ -7,6 +7,11 @@ import { useAuth } from '@/lib/auth';
 import { listMyCases } from '@/lib/cases';
 import { CASE_TYPE_LABELS, TRACK_LABELS, errorMessage, type CaseDoc, type Track } from '@/lib/types';
 
+function formatDate(ts: unknown): string {
+  const d = ts && typeof (ts as { toDate?: () => Date }).toDate === 'function' ? (ts as { toDate: () => Date }).toDate() : null;
+  return d ? d.toLocaleDateString('he-IL', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+}
+
 function CasesList() {
   const { user, currentOrg, memberships } = useAuth();
   const [cases, setCases] = useState<CaseDoc[] | null>(null);
@@ -57,7 +62,11 @@ function CasesList() {
           <p className="muted">כל התיקים ששותפו איתך ב{currentOrg?.orgName}</p>
         </div>
         <div className="row">
-          <label className="field">
+          <label className="search">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5A6272" strokeWidth="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-4-4" />
+            </svg>
             <span className="sr-only">חיפוש</span>
             <input type="search" placeholder="חיפוש תיק, צד, מספר הליך" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
@@ -86,6 +95,11 @@ function CasesList() {
       {cases === null && !error && <p className="muted">טוען תיקים…</p>}
       {cases !== null && shown.length === 0 && (
         <div className="card empty">
+          <span className="empty-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <path d="M3 7h6l2 2h10v10H3z" />
+            </svg>
+          </span>
           <h2>{cases.length ? 'לא נמצאו תיקים מתאימים' : 'עדיין אין תיקים ששותפו איתך'}</h2>
           {canCreate && !cases.length && <p className="muted">פתחו תיק חדש כדי להתחיל.</p>}
         </div>
@@ -94,7 +108,10 @@ function CasesList() {
       <div className="case-grid">
         {shown.map((c) => (
           <Link key={c.id} className="case-card" href={`/cases/view?id=${encodeURIComponent(c.id)}`}>
-            <span className={`tag tag-${c.track}`}>{TRACK_LABELS[c.track]}</span>
+            <div className="top">
+              <span className={`tag tag-${c.track}`}>{TRACK_LABELS[c.track]}</span>
+              {formatDate(c.updatedAt) && <span className="updated">{formatDate(c.updatedAt)}</span>}
+            </div>
             <div>
               <div className="title">{c.title}</div>
               <div className="meta">

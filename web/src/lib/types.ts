@@ -70,6 +70,7 @@ export interface CaseDoc {
   judge?: string;
   parties?: { name: string; role: string }[];
   status: string;
+  updatedAt?: unknown;
   myRole: CaseRole;
 }
 
@@ -86,6 +87,11 @@ export function errorMessage(e: unknown): string {
     'auth/weak-password': 'הסיסמה חלשה מדי (לפחות 12 תווים)',
     'auth/email-already-in-use': 'כבר קיים חשבון עם המייל הזה. היכנסו במקום להירשם',
     'auth/unverified-email': 'יש לאמת את כתובת המייל לפני הגדרת אימות דו-שלבי',
+    'auth/popup-closed-by-user': 'חלון הכניסה של Google נסגר לפני שהכניסה הושלמה',
+    'auth/cancelled-popup-request': 'חלון הכניסה של Google נסגר לפני שהכניסה הושלמה',
+    'auth/popup-blocked': 'הדפדפן חסם את חלון הכניסה של Google. אפשרו חלונות קופצים לאתר ונסו שוב',
+    'auth/account-exists-with-different-credential': 'כבר קיים חשבון עם המייל הזה. היכנסו בסיסמה',
+    'auth/operation-not-allowed': 'שיטת הכניסה הזו אינה מופעלת',
   };
   if (err.code && map[err.code]) return map[err.code];
   if (err.message?.includes('ההרשמה אפשרית רק בהזמנה')) return 'ההרשמה אפשרית רק בהזמנה';
