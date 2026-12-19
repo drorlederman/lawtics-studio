@@ -127,6 +127,20 @@ export const reprocessDocument = call<{ orgId: string; caseId: string; docId: st
   'reprocessDocument',
 );
 
+export interface SearchResult {
+  docId: string;
+  title: string;
+  docType: string | null;
+  docDate: string | null;
+  count: number;
+  snippets: string[];
+}
+
+export const searchCase = call<
+  { orgId: string; caseId: string; query: string },
+  { results: SearchResult[]; total?: number }
+>('searchCase');
+
 export interface TimelineEvent {
   id: string;
   date: string;

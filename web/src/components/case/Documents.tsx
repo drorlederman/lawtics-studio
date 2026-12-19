@@ -17,6 +17,7 @@ import {
   type CaseDocument,
 } from '@/lib/documents';
 import { errorMessage, type CaseDoc } from '@/lib/types';
+import { CaseSearch } from './CaseSearch';
 
 interface Upload {
   key: string;
@@ -288,6 +289,16 @@ export function Documents({ c }: { c: CaseDoc }) {
 
       {error && <p className="error" role="alert">{error}</p>}
 
+      {groups.length > 0 && (
+        <CaseSearch
+          c={c}
+          onOpen={(id) => {
+            setTypeFilter('');
+            document.getElementById(`doc-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
+      )}
+
       {usedTypes.length > 0 && (
         <div className="chips" role="group" aria-label="סינון לפי סוג מסמך">
           <button className="chip" aria-pressed={!typeFilter} onClick={() => setTypeFilter('')}>
@@ -322,7 +333,7 @@ export function Documents({ c }: { c: CaseDoc }) {
       {shown.length > 0 && (
         <ul className="doc-list">
           {shown.map(({ root, latest: d, older }) => (
-            <li key={root} className="doc-row">
+            <li key={root} id={`doc-${d.id}`} className="doc-row">
               <FileIcon type={d.contentType} />
               <div className="doc-main">
                 <div className="doc-title">

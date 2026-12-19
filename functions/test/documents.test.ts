@@ -48,3 +48,16 @@ describe('mergeClassification', () => {
     expect(out.summary).toBe('תקציר');
   });
 });
+
+import { searchText, terms } from '../src/documents/textsearch';
+
+describe('searchText', () => {
+  it('ignores niqqud and final letters, requires all terms', () => {
+    const text = 'בְּיוֹם 1.5.2026 הוגש כתב התביעה נגד הנתבע. בדיון נקבע מועד.';
+    expect(searchText(text, terms('ביום'))?.count).toBe(1);
+    expect(searchText(text, terms('כתב תביעה'))?.count).toBe(2); // תת-מחרוזת: "התביעה"
+    expect(searchText(text, terms('התביעה נתבע'))?.snippets[0]).toContain('כתב התביעה');
+    expect(searchText('שלום עולם', terms('עולמ'))?.count).toBe(1);
+    expect(searchText(text, terms('ערעור'))).toBeNull();
+  });
+});
