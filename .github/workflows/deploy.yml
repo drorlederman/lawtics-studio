@@ -22,17 +22,14 @@ concurrency:
 
 jobs:
   deploy:
-    # כבוי עד שהסביבות ב-Firebase מוגדרות: מפעילים עם משתנה ריפו DEPLOY_ENABLED=true
-    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.target || 'dev' }}
     env:
       TARGET: ${{ github.event.inputs.target || 'dev' }}
-      NEXT_PUBLIC_FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
-      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
-      NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-      NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.FIREBASE_STORAGE_BUCKET }}
-      NEXT_PUBLIC_FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+      # ברירות מחדל לסביבת dev; לסביבת prod מגדירים משתני environment ב-GitHub
+      PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'lawtics-studio' }}
+      WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || 'projects/626703065046/locations/global/workloadIdentityPools/github/providers/github' }}
+      DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT || 'github-deployer@lawtics-studio.iam.gserviceaccount.com' }}
       NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${{ vars.RECAPTCHA_SITE_KEY }}
       NEXT_PUBLIC_FUNCTIONS_REGION: me-west1
     steps:
@@ -45,15 +42,23 @@ jobs:
       # Workload Identity Federation: בלי מפתח JSON שמור ב-GitHub
       - uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+      # הגדרות ה-Web (ציבוריות) נמשכות מ-Firebase, כך שאין צורך לשמור אותן בריפו
+      - name: Web config from Firebase
+        run: |
+          npx firebase apps:sdkconfig WEB --project "$PROJECT_ID" --json > /tmp/sdk.json
+          node scripts/write-web-env.mjs /tmp/sdk.json web/.env.production.local
       - run: npm run build
       - name: Write function params
         run: |
-          cat > "functions/.env.${{ vars.FIREBASE_PROJECT_ID }}" <<EOF
-          APP_URL=${{ vars.APP_URL }}
+          cat > "functions/.env.$PROJECT_ID" <<EOF
+          APP_URL=${{ vars.APP_URL || format('https://{0}.web.app', env.PROJECT_ID) }}
           BOOTSTRAP_ADMIN_EMAILS=${{ vars.BOOTSTRAP_ADMIN_EMAILS }}
-          ENFORCE_APP_CHECK=${{ vars.ENFORCE_APP_CHECK || 'true' }}
+          ENFORCE_APP_CHECK=${{ vars.ENFORCE_APP_CHECK || 'false' }}
           EOF
       - name: Deploy
-        run: npx firebase deploy --project "$TARGET" --only firestore,storage,functions,hosting --non-interactive --force
+        run: npx firebase deploy --project "$PROJECT_ID" --only firestore,storage,functions,hosting --non-interactive --force
+      # TOTP, מדיניות סיסמאות והגנה מפני גילוי כתובות. אידמפוטנטי.
+      - name: Configure Identity Platform
+        run: GOOGLE_CLOUD_PROJECT="$PROJECT_ID" node scripts/configure-auth.mjs
