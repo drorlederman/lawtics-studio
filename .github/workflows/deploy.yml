@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   deploy:
+    # כבוי עד שהסביבות ב-Firebase מוגדרות: מפעילים עם משתנה ריפו DEPLOY_ENABLED=true
+    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.target || 'dev' }}
     env:
