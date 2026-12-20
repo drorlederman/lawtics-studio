@@ -15,6 +15,7 @@ export const QUOTAS = {
   documentProcessing: { max: 1000, windowMs: 86_400_000 },
   example: { max: 200, windowMs: 86_400_000 },
   styleSample: { max: 100, windowMs: 86_400_000 },
+  docTypeSuggest: { max: 300, windowMs: 3600_000 },
 } as const;
 export type QuotaKind = keyof typeof QUOTAS;
 

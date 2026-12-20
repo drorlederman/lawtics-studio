@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@/lib/auth';
 import { recordAccess } from '@/lib/audit';
 import { docTypesFor, watchDocuments, type CaseDocument } from '@/lib/documents';
@@ -10,6 +10,7 @@ import {
   deleteDraft,
   downloadDraft,
   requestDraft,
+  suggestDocType,
   watchDrafts,
   type DraftBody,
   type DraftDoc,
@@ -71,7 +72,14 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   const [personal, setPersonal] = useState<Example[]>([]);
   const [org, setOrg] = useState<Example[]>([]);
   const [global, setGlobal] = useState<GlobalExample[]>([]);
-  const [docType, setDocType] = useState(docTypesFor(c.track)[0]);
+  // סוג המסמך מזוהה אוטומטית מהתיאור, עד שהמשתמש משנה אותו בעצמו
+  const [docType, setDocType] = useState('');
+  const [category, setCategory] = useState('');
+  const [manual, setManual] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [detected, setDetected] = useState<'' | 'sure' | 'unsure'>('');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const seq = useRef(0);
   const [sources, setSources] = useState<string[]>([]);
   const [examples, setExamples] = useState<ExampleRef[]>([]);
   const [instructions, setInstructions] = useState('');
@@ -90,14 +98,36 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   }, []);
 
   const readyDocs = docs.filter((d) => d.status === 'ready' && d.extraction?.method !== 'none');
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function detect(text: string, force = false) {
+    clearTimeout(timer.current);
+    if ((manual && !force) || text.trim().length < 15) return;
+    timer.current = setTimeout(() => {
+      const mine = ++seq.current;
+      setDetecting(true);
+      suggestDocType({ orgId: c.orgId, caseId: c.id, text: text.trim() })
+        .then((r) => {
+          if (mine !== seq.current || !r.docType) return;
+          setDocType(r.docType);
+          setCategory(r.category);
+          setDetected(r.confident ? 'sure' : 'unsure');
+        })
+        .catch(() => undefined)
+        .finally(() => mine === seq.current && setDetecting(false));
+    }, force ? 0 : 1200);
+  }
+
+  const types = docTypesFor(c.track).filter((t) => t !== 'אחר');
   const exampleOptions = useMemo(() => {
-    const ok = (t: string, type?: string) => t === c.track || type === docType;
+    const match = (type?: string) => !!type && (type === docType || type === category);
+    const ok = (t: string, type?: string) => t === c.track || match(type);
     return [
       ...personal.filter((e) => e.status === 'ready' && ok(e.track, e.docType)).map((e) => ({ ref: { kind: 'personal' as const, id: e.id }, label: e.title || e.name, where: 'שלי', type: e.docType })),
       ...org.filter((e) => e.status === 'ready' && ok(e.track, e.docType)).map((e) => ({ ref: { kind: 'org' as const, id: e.id }, label: e.title || e.name, where: 'הארגון', type: e.docType })),
       ...global.filter((g) => ok(g.track, g.docType)).map((g) => ({ ref: { kind: 'global' as const, id: g.id }, label: g.title, where: 'כללית', type: g.docType })),
-    ].sort((a, b) => Number(b.type === docType) - Number(a.type === docType));
-  }, [personal, org, global, c.track, docType]);
+    ].sort((a, b) => Number(match(b.type)) - Number(match(a.type)));
+  }, [personal, org, global, c.track, docType, category]);
 
   const toggle = <T,>(list: T[], item: T, eq: (a: T, b: T) => boolean, max: number) =>
     list.some((x) => eq(x, item)) ? list.filter((x) => !eq(x, item)) : list.length < max ? [...list, item] : list;
@@ -107,7 +137,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await requestDraft({ orgId: c.orgId, caseId: c.id, docType, sourceDocIds: sources, examples, instructions: instructions.trim(), useStyle });
+      await requestDraft({ orgId: c.orgId, caseId: c.id, docType: docType.trim(), sourceDocIds: sources, examples, instructions: instructions.trim(), useStyle });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -119,12 +149,63 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     <form className="card form" onSubmit={onSubmit}>
       <h2>טיוטה חדשה</h2>
       <label className="field">
+        <span>מה צריך לנסח?</span>
+        <textarea
+          rows={5}
+          value={instructions}
+          onChange={(e) => {
+            setInstructions(e.target.value);
+            detect(e.target.value);
+          }}
+          maxLength={5000}
+          placeholder="למשל: הודעת ערר על החלטת השחרור מיום ... להדגיש את המסוכנות ואת הפגיעה בעדים"
+        />
+      </label>
+      <label className="field">
         <span>סוג המסמך</span>
-        <select value={docType} onChange={(e) => setDocType(e.target.value)}>
-          {docTypesFor(c.track).filter((t) => t !== 'אחר').map((t) => (
-            <option key={t}>{t}</option>
+        <input
+          list="doc-types"
+          value={docType}
+          onChange={(e) => {
+            setDocType(e.target.value);
+            setCategory('');
+            setManual(true);
+            setDetected('');
+          }}
+          maxLength={100}
+          placeholder={detecting ? 'מזהה מהתיאור…' : 'יזוהה אוטומטית מהתיאור'}
+        />
+        <datalist id="doc-types">
+          {types.map((t) => (
+            <option key={t} value={t} />
           ))}
-        </select>
+        </datalist>
+        <span className="muted small" aria-live="polite">
+          {detecting
+            ? 'מזהה את סוג המסמך…'
+            : detected === 'sure'
+              ? 'זוהה אוטומטית מהתיאור. אפשר לשנות.'
+              : detected === 'unsure'
+                ? 'הזיהוי לא ודאי. כדאי לפרט בתיאור או לבחור סוג.'
+                : manual
+                  ? ''
+                  : 'אם לא ייבחר סוג, הוא יזוהה מהתיאור בזמן הניסוח.'}
+          {manual && instructions.trim().length >= 15 && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setManual(false);
+                  detect(instructions, true);
+                }}
+              >
+                זיהוי מהתיאור
+              </button>
+            </>
+          )}
+        </span>
       </label>
       <fieldset className="field">
         <legend>מסמכי התיק שהטיוטה תתבסס עליהם</legend>
@@ -156,23 +237,13 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
           ))}
         </div>
       </fieldset>
-      <label className="field">
-        <span>הנחיות</span>
-        <textarea
-          rows={5}
-          value={instructions}
-          onChange={(e) => setInstructions(e.target.value)}
-          maxLength={5000}
-          placeholder="למשל: ערר על החלטת השחרור מיום ... להדגיש את המסוכנות ואת הפגיעה בעדים"
-        />
-      </label>
       <label className="check">
         <input type="checkbox" checked={useStyle} onChange={(e) => setUseStyle(e.target.checked)} />
         <span>לכתוב בסגנון שלי (לפי הפרופיל בעמוד &quot;סגנון הכתיבה שלי&quot;, אם נבנה)</span>
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button className="btn" disabled={busy}>
+        <button className="btn" disabled={busy || (!docType.trim() && instructions.trim().length < 10)}>
           {busy ? 'שולח…' : 'ניסוח טיוטה'}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onDone}>
@@ -217,9 +288,9 @@ export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () =
           {drafts.map((d) => (
             <li key={d.id} className="doc-row">
               <div className="doc-main">
-                <div className="doc-title">{d.draft?.title || d.docType}</div>
+                <div className="doc-title">{d.draft?.title || d.docType || 'טיוטה (מזהה את סוג המסמך)'}</div>
                 <div className="doc-meta">
-                  <span className="doc-type">{d.docType}</span>
+                  {d.docType && <span className="doc-type">{d.docType}</span>}
                   {d.createdAt && <span>{d.createdAt.toDate().toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</span>}
                   <span className={`status status-${d.status === 'processing' || d.status === 'queued' ? 'processing' : d.status}`}>
                     {DRAFT_STATUS[d.status]}

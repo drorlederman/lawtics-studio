@@ -1,6 +1,7 @@
 import { DocumentProcessorServiceClient } from '@google-cloud/documentai';
 import mammoth from 'mammoth';
 import { PDFDocument } from 'pdf-lib';
+import { logger } from 'firebase-functions/v2';
 import { DOCAI_LOCATION } from '../config';
 
 /** Document AI מעבד עד 15 עמודים בבקשה סינכרונית; קבצים ארוכים מפוצלים */
@@ -58,22 +59,110 @@ async function ocr(projectId: string, content: Buffer, mimeType: string): Promis
   return res.document?.text ?? '';
 }
 
-async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: string; pageCount: number }> {
-  const src = await PDFDocument.load(content, { ignoreEncryption: true });
-  const pageCount = src.getPageCount();
-  if (pageCount > MAX_OCR_PAGES) throw new Error('too-many-pages');
-  if (pageCount <= PAGES_PER_CHUNK) return { text: await ocr(projectId, content, 'application/pdf'), pageCount };
+/** כמה חלקים נסרקים במקביל (Document AI מאפשר כמה בקשות סינכרוניות בו-זמנית) */
+const OCR_CONCURRENCY = 5;
+/** בקשה סינכרונית ל-Document AI מוגבלת בגודל; חלק גדול מזה מפוצל לחלקים קטנים יותר */
+const MAX_CHUNK_BYTES = 18 * 1024 * 1024;
+/** עוצרים לפני תקרת הזמן של הפונקציה (540 שניות) ושומרים את מה שנסרק, במקום להיקטע באמצע */
+const OCR_BUDGET_MS = 420_000;
 
-  const parts: string[] = [];
-  for (let start = 0; start < pageCount; start += PAGES_PER_CHUNK) {
-    const chunk = await PDFDocument.create();
-    const idx = Array.from({ length: Math.min(PAGES_PER_CHUNK, pageCount - start) }, (_, i) => start + i);
-    const pages = await chunk.copyPages(src, idx);
-    pages.forEach((p) => chunk.addPage(p));
-    const bytes = Buffer.from(await chunk.save());
-    parts.push(await ocr(projectId, bytes, 'application/pdf'));
+/** שגיאה עם קוד שמוצג למשתמש */
+export class ExtractError extends Error {
+  constructor(public code: string, cause?: unknown) {
+    super(`${code}${cause ? `: ${String(cause)}` : ''}`);
   }
-  return { text: parts.join('\n'), pageCount };
+}
+
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const code = (err as { code?: number }).code;
+    // 3 = INVALID_ARGUMENT: ניסיון חוזר לא יעזור
+    if (code === 3) throw err;
+    await new Promise((r) => setTimeout(r, 2000));
+    return fn();
+  }
+}
+
+async function chunkBytes(src: PDFDocument, idx: number[]): Promise<Buffer> {
+  const chunk = await PDFDocument.create();
+  const pages = await chunk.copyPages(src, idx);
+  pages.forEach((p) => chunk.addPage(p));
+  return Buffer.from(await chunk.save());
+}
+
+/** סריקת טווח עמודים; אם החלק גדול מדי או נדחה, מפצלים אותו לחצי ומנסים שוב */
+async function ocrRange(projectId: string, src: PDFDocument, idx: number[], deadline: number): Promise<{ text: string; failed: number[] }> {
+  if (Date.now() > deadline) return { text: '', failed: idx };
+  const bytes = await chunkBytes(src, idx);
+  if (bytes.length > MAX_CHUNK_BYTES && idx.length > 1) return splitRange(projectId, src, idx, deadline);
+  try {
+    return { text: await withRetry(() => ocr(projectId, bytes, 'application/pdf')), failed: [] };
+  } catch (err) {
+    if (idx.length > 1) return splitRange(projectId, src, idx, deadline);
+    logger.warn('ocr page failed', { page: idx[0] + 1, bytes: bytes.length, err: String(err) });
+    return { text: '', failed: idx };
+  }
+}
+
+async function splitRange(projectId: string, src: PDFDocument, idx: number[], deadline: number) {
+  const mid = Math.ceil(idx.length / 2);
+  const a = await ocrRange(projectId, src, idx.slice(0, mid), deadline);
+  const b = await ocrRange(projectId, src, idx.slice(mid), deadline);
+  return { text: [a.text, b.text].filter(Boolean).join('\n'), failed: [...a.failed, ...b.failed] };
+}
+
+/** "3-5, 9" */
+export function pageRanges(pages: number[]): string {
+  const out: string[] = [];
+  const sorted = [...pages].sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    out.push(i === j ? `${sorted[i] + 1}` : `${sorted[i] + 1}-${sorted[j] + 1}`);
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
+async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: string; pageCount: number; note?: string }> {
+  let src: PDFDocument;
+  try {
+    src = await PDFDocument.load(content, { ignoreEncryption: true });
+  } catch (err) {
+    throw new ExtractError('pdf-unreadable', err);
+  }
+  const pageCount = src.getPageCount();
+  if (pageCount > MAX_OCR_PAGES) throw new ExtractError('too-many-pages');
+  if (pageCount <= PAGES_PER_CHUNK && content.length <= MAX_CHUNK_BYTES) {
+    try {
+      return { text: await withRetry(() => ocr(projectId, content, 'application/pdf')), pageCount };
+    } catch (err) {
+      logger.warn('whole-file ocr failed, splitting', { pageCount, err: String(err) });
+    }
+  }
+
+  const deadline = Date.now() + OCR_BUDGET_MS;
+  const ranges: number[][] = [];
+  for (let start = 0; start < pageCount; start += PAGES_PER_CHUNK) {
+    ranges.push(Array.from({ length: Math.min(PAGES_PER_CHUNK, pageCount - start) }, (_, i) => start + i));
+  }
+  const results: Array<{ text: string; failed: number[] }> = new Array(ranges.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(OCR_CONCURRENCY, ranges.length) }, async () => {
+      while (next < ranges.length) {
+        const i = next++;
+        results[i] = await ocrRange(projectId, src, ranges[i], deadline);
+      }
+    }),
+  );
+  const failed = results.flatMap((r) => r.failed);
+  const text = results.map((r) => r.text).filter(Boolean).join('\n');
+  if (failed.length === pageCount) throw new ExtractError(Date.now() > deadline ? 'ocr-timeout' : 'ocr-failed');
+  // חלק מהעמודים לא נסרקו: שומרים את מה שיש ומציינים אילו עמודים חסרים
+  return { text, pageCount, note: failed.length ? `missing-pages:${pageRanges(failed)}` : undefined };
 }
 
 /** הסרה גסה של קודי RTF; מספיקה לסיווג. מסמכי RTF מלאים יומרו ל-DOCX בהמשך. */
@@ -91,8 +180,8 @@ export function rtfToText(rtf: string): string {
 
 export async function extractText(projectId: string, content: Buffer, contentType: string): Promise<Extracted> {
   if (contentType === 'application/pdf') {
-    const { text, pageCount } = await ocrPdf(projectId, content);
-    return { text, pageCount, method: 'ocr' };
+    const { text, pageCount, note } = await ocrPdf(projectId, content);
+    return { text, pageCount, method: 'ocr', ...(note ? { note } : {}) };
   }
   if (OCR_TYPES.has(contentType)) return { text: await ocr(projectId, content, contentType), pageCount: 1, method: 'ocr' };
   if (contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {

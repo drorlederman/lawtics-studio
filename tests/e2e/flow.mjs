@@ -206,6 +206,24 @@ console.log('ניסוח');
   assert.equal(law.size, 1);
   console.log('  ✓ ההפניות נשמרו בלשונית פסיקה');
 
+  // זיהוי סוג המסמך מתוך התיאור
+  const text = 'צריך להגיש הודעת ערר על החלטת השחרור של המשיב מיום אתמול';
+  const sug = await call('suggestDocType', { orgId, caseId, text }, adminToken);
+  assert.equal(sug.category, 'הודעת ערר');
+  assert.ok(sug.docType);
+  await rejects(call('suggestDocType', { orgId, caseId: 'nope', text }, adminToken), 'PERMISSION_DENIED', 'זיהוי סוג רק למי שיש לו גישה לתיק');
+  await rejects(call('requestDraft', { orgId, caseId, instructions: 'קצר' }, adminToken), 'INVALID_ARGUMENT', 'בלי סוג ובלי תיאור אין ניסוח');
+  const auto = await call('requestDraft', { orgId, caseId, instructions: text }, adminToken);
+  const autoRef = getFirestore().doc(`orgs/${orgId}/cases/${caseId}/drafts/${auto.draftId}`);
+  let a = {};
+  for (let i = 0; i < 40 && a.status !== 'ready' && a.status !== 'failed'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    a = (await autoRef.get()).data() ?? {};
+  }
+  assert.equal(a.status, 'ready', JSON.stringify(a));
+  assert.ok(a.docTypeDetected && a.docType === 'הודעת ערר');
+  console.log('  ✓ סוג המסמך מזוהה אוטומטית מהתיאור');
+
   // עריכה של הטיוטה שנוצרה, עם סימון שינויים והערה
   await rejects(
     call('requestEdit', { orgId, caseId, source: { kind: 'draft', id: 'nope' } }, adminToken),

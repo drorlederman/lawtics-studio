@@ -9,6 +9,7 @@ import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import type { Classification } from './classify';
 import { claim, extract, runClassify } from './pipeline';
+import { ExtractError } from './extract';
 import { mergeClassification, type DocFields } from './merge';
 
 import { PROCESS_OPTS } from './pipeline';
@@ -58,7 +59,14 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
     logger.error('document processing failed', { orgId, caseId, docId, err: String(err) });
     // פרטי השגיאה נשארים ביומן השרת; למשתמשים מוצג קוד כללי
     const msg = String(err);
-    const code = msg.includes('too-many-pages') ? 'too-many-pages' : msg.includes('classification') ? 'classification-failed' : 'processing-failed';
+    const code =
+      err instanceof ExtractError
+        ? err.code
+        : msg.includes('classification')
+          ? 'classification-failed'
+          : /RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE/.test(msg)
+            ? 'service-busy'
+            : 'processing-failed';
     await docRef
       .update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() })
       .catch(() => undefined); // המסמך נמחק בזמן העיבוד
