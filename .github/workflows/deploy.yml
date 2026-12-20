@@ -30,7 +30,8 @@ jobs:
       PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'lawtics-studio' }}
       WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || 'projects/626703065046/locations/global/workloadIdentityPools/github/providers/github' }}
       DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT || 'github-deployer@lawtics-studio.iam.gserviceaccount.com' }}
-      NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${{ vars.RECAPTCHA_SITE_KEY }}
+      # מפתח אתר של reCAPTCHA Enterprise ל-App Check. ציבורי מעצם הגדרתו (נשלח לכל דפדפן).
+      NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${{ vars.RECAPTCHA_SITE_KEY || '6LfLRUsuAAAAAP-rL_Ubl8eDZyDAX8xeluaGVaIs' }}
       NEXT_PUBLIC_FUNCTIONS_REGION: me-west1
     steps:
       - uses: actions/checkout@v4
