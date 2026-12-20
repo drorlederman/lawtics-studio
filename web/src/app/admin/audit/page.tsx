@@ -6,7 +6,10 @@ import { AppShell } from '@/components/AppShell';
 import { useAuth } from '@/lib/auth';
 import { firebase } from '@/lib/firebase';
 import { AUDIT_GROUPS, AUDIT_LABELS, loadAudit, type AuditEntry } from '@/lib/audit';
-import { errorMessage } from '@/lib/types';
+import { CASE_ROLE_LABELS, ORG_ROLE_LABELS, errorMessage, type CaseRole, type OrgRole } from '@/lib/types';
+
+const roleLabel = (action: string, role: string) =>
+  (action.startsWith('case.') ? CASE_ROLE_LABELS[role as CaseRole] : ORG_ROLE_LABELS[role as OrgRole]) ?? role;
 
 function AuditLog() {
   const { currentOrg } = useAuth();
@@ -105,12 +108,12 @@ function AuditLog() {
         {entries.length === 0 && !busy && <p className="muted">אין רשומות.</p>}
         {entries.length > 0 && (
           <div className="table-wrap">
-            <table>
+            <table className="stack-table">
               <thead>
                 <tr>
                   <th>מתי</th>
-                  <th>מי</th>
                   <th>פעולה</th>
+                  <th>מי</th>
                   <th>תיק</th>
                   <th>פרטים</th>
                 </tr>
@@ -118,14 +121,16 @@ function AuditLog() {
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{e.at?.toDate().toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
-                    <td>{who(e.actorUid)}</td>
-                    <td>{AUDIT_LABELS[e.action] ?? e.action}</td>
-                    <td>{e.caseId ? cases[e.caseId] || <span className="muted small">{e.caseId}</span> : ''}</td>
-                    <td className="small">
+                    <td className="muted small">{e.at?.toDate().toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
+                    <td>
+                      <strong>{AUDIT_LABELS[e.action] ?? e.action}</strong>
+                    </td>
+                    <td data-label="מי">{who(e.actorUid)}</td>
+                    <td data-label="תיק">{e.caseId ? cases[e.caseId] || <span className="muted small">{e.caseId}</span> : ''}</td>
+                    <td className="small" data-label="פרטים">
                       {e.targetUid && who(e.targetUid)}
                       {e.targetEmail && e.targetEmail}
-                      {typeof e.details?.role === 'string' && ` · ${e.details.role}`}
+                      {typeof e.details?.role === 'string' && ` · ${roleLabel(e.action, e.details.role)}`}
                     </td>
                   </tr>
                 ))}

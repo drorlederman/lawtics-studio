@@ -41,6 +41,12 @@ function CaseView() {
       });
   }, [id, user, currentOrg]);
 
+  // בטלפון הלשוניות נגללות: הלשונית הפעילה תמיד בתצוגה
+  const tabParamKey = tabParam ?? '';
+  useEffect(() => {
+    document.querySelector('.tabs .tab[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tabParamKey, c?.id]);
+
   // צפייה בתיק נרשמת ביומן (השרת מאחד צפיות חוזרות)
   useEffect(() => {
     if (c?.id) void recordAccess(c.orgId, c.id, 'case.viewed').catch(() => undefined);

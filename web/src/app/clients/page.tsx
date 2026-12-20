@@ -132,7 +132,7 @@ function ClientsList() {
       )}
       {shown.length > 0 && (
         <div className="card table-wrap">
-          <table>
+          <table className="stack-table">
             <thead>
               <tr>
                 <th>שם</th>
@@ -148,9 +148,15 @@ function ClientsList() {
                   <td>
                     <strong>{c.name}</strong>
                   </td>
-                  <td dir="ltr">{c.idNumber}</td>
-                  <td dir="ltr">{c.phone}</td>
-                  <td dir="ltr">{c.email}</td>
+                  <td data-label="ת״ז / ח״פ">
+                    <span dir="ltr">{c.idNumber}</span>
+                  </td>
+                  <td data-label="טלפון">
+                    <span dir="ltr">{c.phone}</span>
+                  </td>
+                  <td data-label="מייל">
+                    <span dir="ltr">{c.email}</span>
+                  </td>
                   <td>
                     <Link href={`/cases/new?client=${encodeURIComponent(c.id)}`}>פתיחת תיק</Link>
                   </td>

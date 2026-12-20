@@ -531,3 +531,31 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 .change-list ins { color: #067647; background: #ecfdf3; text-decoration: none; }
 .change-failed { opacity: 0.75; }
 .change-failed del, .change-failed ins { background: none; }
+
+/* טלפון: הצגה לפי סוג המכשיר */
+@media (hover: none) { .only-hover { display: none; } }
+@media (hover: hover) { .only-touch { display: none; } }
+.dropzone-touch { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+
+@media (max-width: 720px) {
+  /* iOS מגדיל את הדף כשגודל הגופן בשדה קטן מ-16px */
+  input, select, textarea { font-size: 16px; }
+  .btn-sm { min-height: 40px; }
+  /* הלשוניות נגללות; דהייה בקצה מרמזת שיש עוד */
+  .tabs { -webkit-mask-image: linear-gradient(to left, transparent 0, #000 28px); mask-image: linear-gradient(to left, transparent 0, #000 28px); padding-inline-end: 24px; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex-shrink: 0; }
+  /* הטיוטה ברוחב המסך */
+  .paper { margin-inline: -16px; box-shadow: none; border-block: 1px solid var(--line-soft); }
+  /* טבלאות הופכות לכרטיסים */
+  table.stack-table thead { display: none; }
+  table.stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; width: 100%; }
+  .stack-table tr { padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .stack-table tr:last-child { border-bottom: 0; }
+  .stack-table td { border: 0; padding: 2px 0; text-align: right !important; }
+  .stack-table td:empty { display: none; }
+  .stack-table td.empty-dash { display: none; }
+  .stack-table td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); font-size: 13px; }
+  .stack-table td select { margin-top: 4px; }
+  .table-wrap { overflow-x: visible; }
+}
