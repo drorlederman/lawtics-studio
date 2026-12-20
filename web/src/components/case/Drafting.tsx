@@ -75,7 +75,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   const [examples, setExamples] = useState<ExampleRef[]>([]);
   const [instructions, setInstructions] = useState('');
   const [useStyle, setUseStyle] = useState(true);
-  const [targetId, setTargetId] = useState('');
   const [uploading, setUploading] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -106,7 +105,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
         const id = await uploadDocument(c.orgId, c.id, user.uid, f, () => undefined);
         // המסמך נשמר בתיק ומסומן אוטומטית כבסיס לטיוטה
         setSources((s) => (s.includes(id) || s.length >= 30 ? s : [...s, id]));
-        setTargetId((t) => t || id);
       } catch (err) {
         setError(errorMessage(err));
       }
@@ -130,7 +128,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await requestDraft({ orgId: c.orgId, caseId: c.id, sourceDocIds: sources, ...(targetId && sources.includes(targetId) ? { targetDocId: targetId } : {}), examples, instructions: instructions.trim(), useStyle });
+      await requestDraft({ orgId: c.orgId, caseId: c.id, sourceDocIds: sources, examples, instructions: instructions.trim(), useStyle });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -170,7 +168,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
                     checked={on}
                     onChange={() => {
                       setSources((s) => toggle(s, d.id, (a, b) => a === b, 30));
-                      if (on && targetId === d.id) setTargetId('');
                     }}
                   />
                   <span>{d.title || d.name}</span>
@@ -182,12 +179,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
                     </span>
                   )}
                 </label>
-                {on && (
-                  <label className="check target-pick">
-                    <input type="radio" name="target-doc" checked={targetId === d.id} onChange={() => setTargetId(d.id)} />
-                    <span className="small">המסמך שעליו מערערים / מגיבים</span>
-                  </label>
-                )}
               </div>
             );
           })}
@@ -196,11 +187,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
           <button type="button" className="btn btn-secondary btn-sm" disabled={!!uploading} onClick={() => fileInput.current?.click()}>
             {uploading ? `מעלה את ${uploading}…` : 'צירוף מסמך'}
           </button>
-          {targetId && (
-            <button type="button" className="link-btn small" onClick={() => setTargetId('')}>
-              ביטול סימון המסמך המרכזי
-            </button>
-          )}
           <input
             ref={fileInput}
             type="file"
