@@ -7,40 +7,11 @@ import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
 import { db, FieldValue } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
-import { classify, type Classification } from './classify';
-import { docTypesFor } from './doctypes';
-import { extractText, type Extracted } from './extract';
+import type { Classification } from './classify';
+import { claim, extract, runClassify } from './pipeline';
 import { mergeClassification, type DocFields } from './merge';
 
-const PROCESS_OPTS = { region: REGION, memory: '1GiB' as const, timeoutSeconds: 540 };
-
-/** עיבוד שנתקע (למשל פונקציה שנקטעה) משתחרר אחרי הזמן הזה */
-const LEASE_MS = 10 * 60 * 1000;
-
-const projectId = () => process.env.GCLOUD_PROJECT ?? process.env.GCP_PROJECT ?? '';
-
-/** באמולטור אין גישה ל-Document AI ול-Vertex; מחלצים רק טקסט פשוט ומסווגים בדמה */
-async function extract(buf: Buffer, contentType: string): Promise<Extracted> {
-  if (isEmulator() && !['text/plain', 'application/rtf'].includes(contentType) && !contentType.includes('wordprocessingml')) {
-    return { text: '', method: 'none', note: 'emulator' };
-  }
-  return extractText(projectId(), buf, contentType);
-}
-
-async function runClassify(text: string, fileName: string, track: Track): Promise<Classification> {
-  if (isEmulator()) {
-    return {
-      title: fileName.replace(/\.[^.]+$/, ''),
-      docType: 'אחר',
-      docDate: '',
-      party: '',
-      topics: [],
-      summary: `סיכום לדוגמה (אמולטור): ${text.slice(0, 120)}`,
-      events: [],
-    };
-  }
-  return classify(projectId(), { text, fileName, allowedTypes: docTypesFor(track) });
-}
+import { PROCESS_OPTS } from './pipeline';
 
 /**
  * עיבוד מסמך: חילוץ טקסט (OCR לסריקות), שמירת הטקסט, סיווג אוטומטי ואירועים לציר הזמן.
@@ -53,19 +24,7 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
   if (!caseSnap.exists) return;
   const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
 
-  // תופסים את המסמך בטרנזקציה, כדי ששתי ריצות במקביל לא יעבדו אותו פעמיים
-  const doc = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(docRef);
-    if (!snap.exists) return null;
-    const started = snap.get('processingStartedAt') as FirebaseFirestore.Timestamp | undefined;
-    if (snap.get('status') === 'processing' && started && Date.now() - started.toMillis() < LEASE_MS) return null;
-    tx.update(docRef, {
-      status: 'processing',
-      processingStartedAt: FieldValue.serverTimestamp(),
-      processingError: FieldValue.delete(),
-    });
-    return snap.data() as DocFields & { name: string; storagePath: string; contentType: string };
-  });
+  const doc = await claim<DocFields & { name: string; storagePath: string; contentType: string }>(docRef);
   if (!doc) return;
 
   try {

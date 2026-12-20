@@ -73,4 +73,20 @@ describe('Storage: קבצי תיק', () => {
     );
     await assertFails(getBytes(ref(st('partner'), 'users/editor/styleSamples/s.pdf')));
   });
+
+  it('ספרייה אישית וארגונית', async () => {
+    await assertSucceeds(uploadBytes(ref(st('editor'), 'users/editor/examples/a.pdf'), pdf, { contentType: 'application/pdf' }));
+    await assertFails(uploadBytes(ref(st('editor'), 'users/editor/examples/a.pdf'), pdf, { contentType: 'application/pdf' }));
+    await assertFails(getBytes(ref(st('partner'), 'users/editor/examples/a.pdf')));
+    await assertFails(deleteObject(ref(st('editor'), 'users/editor/examples/a.pdf')));
+    await assertFails(uploadBytes(ref(st('editor'), 'users/editor/generated/examples/a.txt'), pdf, { contentType: 'text/plain' }));
+    await assertSucceeds(uploadBytes(ref(st('editor'), `orgs/${ORG}/library/editor/b.pdf`), pdf, { contentType: 'application/pdf' }));
+    await assertFails(uploadBytes(ref(st('editor'), `orgs/${ORG}/library/editor/b.pdf`), pdf, { contentType: 'application/pdf' }));
+    await assertFails(uploadBytes(ref(st('editor'), `orgs/${ORG}/library/partner/b.pdf`), pdf, { contentType: 'application/pdf' }));
+    await assertFails(uploadBytes(ref(st('editor'), `orgs/${ORG}/library/editor/x.exe`), pdf, { contentType: 'application/x-msdownload' }));
+    await assertFails(uploadBytes(ref(st('viewer'), `orgs/${ORG}/library/viewer/c.pdf`), pdf, { contentType: 'application/pdf' }));
+    await assertSucceeds(getBytes(ref(st('viewer'), `orgs/${ORG}/library/editor/b.pdf`)));
+    await assertFails(getBytes(ref(st('stranger'), `orgs/${ORG}/library/editor/b.pdf`)));
+    await assertFails(uploadBytes(ref(st('editor'), `orgs/${ORG}/generated/library/b.txt`), pdf, { contentType: 'text/plain' }));
+  });
 });

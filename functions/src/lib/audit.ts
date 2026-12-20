@@ -11,7 +11,8 @@ export type AuditAction =
   | 'invite.revoked'
   | 'case.created'
   | 'case.shared'
-  | 'case.unshared';
+  | 'case.unshared'
+  | 'library.contributed';
 
 export interface AuditEvent {
   action: AuditAction;

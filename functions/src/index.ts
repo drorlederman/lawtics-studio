@@ -9,3 +9,13 @@ export {
 export { createCase, shareCase, unshareCase } from './cases';
 export { onDocumentRemoved, onDocumentUploaded, reprocessDocument } from './documents/process';
 export { searchCase } from './documents/search';
+export {
+  onPersonalExampleCreated,
+  onOrgExampleCreated,
+  onPersonalExampleDeleted,
+  onOrgExampleDeleted,
+  proposeGlobalExample,
+  confirmGlobalSubmission,
+  withdrawGlobalSubmission,
+  reviewGlobalSubmission,
+} from './documents/library';

@@ -66,7 +66,7 @@ function Shell({ children }: { children: ReactNode }) {
       show: currentOrg?.role === 'admin' || currentOrg?.role === 'partner',
     },
     { href: '/draft', label: 'ניסוח מסמך', icon: 'draft', soon: true },
-    { href: '/library', label: 'ספריית דוגמאות', icon: 'library', soon: true },
+    { href: '/library', label: 'ספריית דוגמאות', icon: 'library' },
     { href: '/style', label: 'סגנון הכתיבה שלי', icon: 'style', soon: true },
     { href: '/admin/members', label: 'משתמשים והרשאות', icon: 'users', show: currentOrg?.role === 'admin' },
     { href: '/admin/orgs', label: 'ארגונים (מנהל מערכת)', icon: 'org', show: platformAdmin },

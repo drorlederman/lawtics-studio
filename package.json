@@ -14,7 +14,7 @@
     "emulators": "firebase emulators:start --project demo-lawtics",
     "test:rules": "firebase emulators:exec --only firestore,storage --project demo-lawtics \"npm test -w tests/rules\"",
     "test:functions": "npm test -w functions",
-    "test:e2e": "firebase emulators:exec --only auth,functions,firestore --project demo-lawtics \"node tests/e2e/flow.mjs\""
+    "test:e2e": "firebase emulators:exec --only auth,functions,firestore,storage --project demo-lawtics \"node tests/e2e/flow.mjs\""
   },
   "devDependencies": {
     "firebase-tools": "^16.0.1"

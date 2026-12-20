@@ -13,7 +13,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { CASE, ORG, as, createEnv, noMfa, seed } from './setup';
+import { CASE, ORG, as, createEnv, noMfa, seed, verified } from './setup';
 
 let env: RulesTestEnvironment;
 
@@ -217,17 +217,76 @@ describe('מסמכים וטיוטות בתיק', () => {
 });
 
 describe('ספריות', () => {
+  const libDoc = (uid: string) => ({
+    authorUid: uid,
+    name: 'דוגמה.pdf',
+    storagePath: `orgs/${ORG}/library/${uid}/x.pdf`,
+    contentType: 'application/pdf',
+    size: 4,
+    track: 'private',
+    status: 'uploaded',
+  });
+
   it('ספריית הארגון: חברים קוראים, צופים לא כותבים, רק המחבר או מנהל משנים', async () => {
     await assertSucceeds(getDoc(doc(fs('viewer'), `orgs/${ORG}/library/l1`)));
-    await assertFails(addDoc(collection(fs('viewer'), `orgs/${ORG}/library`), { authorUid: 'viewer' }));
-    await assertSucceeds(addDoc(collection(fs('outsider'), `orgs/${ORG}/library`), { authorUid: 'outsider' }));
+    await assertFails(addDoc(collection(fs('viewer'), `orgs/${ORG}/library`), libDoc('viewer')));
+    await assertSucceeds(addDoc(collection(fs('outsider'), `orgs/${ORG}/library`), libDoc('outsider')));
+    // שדות שרת, נתיב קובץ לא בספרייה ונתיב לא חוקי נחסמים
+    await assertFails(addDoc(collection(fs('outsider'), `orgs/${ORG}/library`), { ...libDoc('outsider'), summary: 'x' }));
+    await assertFails(
+      addDoc(collection(fs('outsider'), `orgs/${ORG}/library`), {
+        ...libDoc('outsider'),
+        storagePath: `orgs/${ORG}/cases/${CASE}/documents/p.pdf`,
+      }),
+    );
+    // קובץ בתיקייה של משתמש אחר
+    await assertFails(
+      addDoc(collection(fs('outsider'), `orgs/${ORG}/library`), { ...libDoc('outsider'), storagePath: `orgs/${ORG}/library/editor/x.pdf` }),
+    );
+    await assertSucceeds(updateDoc(doc(fs('editor'), `orgs/${ORG}/library/l1`), { title: 'חדש', manualOverride: true }));
+    await assertFails(updateDoc(doc(fs('editor'), `orgs/${ORG}/library/l1`), { track: 'other' }));
+    await assertFails(updateDoc(doc(fs('editor'), `orgs/${ORG}/library/l1`), { status: 'ready' }));
+    await assertFails(updateDoc(doc(fs('editor'), `orgs/${ORG}/library/l1`), { textPath: 'orgs/x/generated/a.txt' }));
     await assertFails(updateDoc(doc(fs('outsider'), `orgs/${ORG}/library/l1`), { title: 'x' }));
     await assertFails(updateDoc(doc(fs('editor'), `orgs/${ORG}/library/l1`), { authorUid: 'outsider' }));
     await assertSucceeds(deleteDoc(doc(fs('admin'), `orgs/${ORG}/library/l1`)));
     await assertFails(getDoc(doc(fs('stranger'), `orgs/${ORG}/library/l1`)));
   });
 
+  it('ספרייה אישית: רק הבעלים', async () => {
+    const mine = collection(fs('editor'), 'users/editor/examples');
+    const ex = { name: 'a.pdf', storagePath: 'users/editor/examples/a.pdf', contentType: 'application/pdf', size: 4, track: 'private', status: 'uploaded' };
+    await assertSucceeds(setDoc(doc(mine, 'e1'), ex));
+    await assertFails(addDoc(mine, { ...ex, storagePath: 'users/partner/examples/a.pdf' }));
+    await assertFails(addDoc(mine, { ...ex, textPath: 'x' }));
+    await assertFails(addDoc(collection(fs('partner'), 'users/editor/examples'), ex));
+    await assertFails(getDoc(doc(fs('partner'), 'users/editor/examples/e1')));
+    await assertSucceeds(updateDoc(doc(fs('editor'), 'users/editor/examples/e1'), { docType: 'בקשה', manualOverride: true }));
+    await assertFails(updateDoc(doc(fs('editor'), 'users/editor/examples/e1'), { status: 'ready' }));
+    await assertFails(getDoc(doc(as(env, 'editor', noMfa('editor@example.com')).firestore(), 'users/editor/examples/e1')));
+    await assertFails(deleteDoc(doc(fs('partner'), 'users/editor/examples/e1')));
+    await assertSucceeds(deleteDoc(doc(fs('editor'), 'users/editor/examples/e1')));
+  });
+
+  it('הצעות לספרייה הכללית: המגיש ומנהל מערכת קוראים, אף אחד לא כותב', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'globalSubmissions/s1'), { submitterUid: 'editor', status: 'awaiting-user' });
+      await setDoc(doc(ctx.firestore(), 'globalSubmissions/s3'), { submitterUid: 'editor', status: 'pending-review' });
+    });
+    const padmin = fs('partner', { ...verified('partner@example.com'), platformAdmin: true });
+    await assertSucceeds(getDoc(doc(fs('editor'), 'globalSubmissions/s1')));
+    await assertFails(getDoc(doc(fs('partner'), 'globalSubmissions/s1')));
+    // מנהל מערכת לא רואה הצעה לפני שהמגיש אישר את ההשחרה
+    await assertFails(getDoc(doc(padmin, 'globalSubmissions/s1')));
+    await assertSucceeds(getDoc(doc(padmin, 'globalSubmissions/s3')));
+    await assertFails(getDocs(collection(fs('editor'), 'globalSubmissions')));
+    await assertFails(updateDoc(doc(fs('editor'), 'globalSubmissions/s1'), { status: 'pending-review' }));
+    await assertFails(setDoc(doc(fs('editor'), 'globalSubmissions/s2'), { submitterUid: 'editor' }));
+  });
+
   it('ספרייה כללית: קריאה בלבד', async () => {
+    await assertSucceeds(getDoc(doc(fs('stranger'), 'globalLibrary/g1/content/text')));
+    await assertFails(setDoc(doc(fs('admin'), 'globalLibrary/g1/content/text'), { text: 'x' }));
     await assertSucceeds(getDocs(collection(fs('stranger'), 'globalLibrary')));
     await assertFails(addDoc(collection(fs('admin'), 'globalLibrary'), { title: 'x' }));
   });

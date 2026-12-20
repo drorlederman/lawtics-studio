@@ -27,3 +27,6 @@ export const VERTEX_REGION = defineString('VERTEX_REGION', { default: 'eu' });
 
 /** מודל הסיווג (לפי האפיון: Haiku לסיווג המוני). */
 export const CLASSIFY_MODEL = defineString('CLASSIFY_MODEL', { default: 'claude-haiku-5-5' });
+
+/** מודל ההשחרה לפני פרסום בספרייה הכללית. דיוק חשוב כאן יותר מעלות, ולכן Opus. */
+export const REDACT_MODEL = defineString('REDACT_MODEL', { default: 'claude-opus-5-5' });

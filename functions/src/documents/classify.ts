@@ -6,11 +6,15 @@ import { CLASSIFY_MODEL, VERTEX_REGION } from '../config';
 /** כמה טקסט שולחים לסיווג. מספיק לזיהוי סוג, צדדים ותאריכים. */
 export const MAX_CLASSIFY_CHARS = 60_000;
 
+/** תחומים משפטיים (זהה לרשימה בממשק) */
+export const LEGAL_FIELDS = ['אזרחי', 'פלילי', 'משפחה', 'מנהלי', 'עבודה', 'מקרקעין', 'חוזים', 'נזיקין', 'מסחרי', 'אחר'];
+
 export const classificationSchema = z.object({
   title: z.string().describe('כותרת קצרה ותיאורית למסמך, בעברית'),
   docType: z.string().describe('סוג המסמך, אחד מהרשימה שניתנה'),
   docDate: z.string().describe('תאריך המסמך בפורמט YYYY-MM-DD, או מחרוזת ריקה אם לא ידוע'),
   party: z.string().describe('הצד שהגיש או כתב את המסמך (שם או תפקיד), או מחרוזת ריקה'),
+  field: z.string().describe(`התחום המשפטי, אחד מ: ${LEGAL_FIELDS.join(', ')}`),
   topics: z.array(z.string()).describe('עד 6 נושאים משפטיים מרכזיים'),
   summary: z.string().describe('תקציר של 2-4 משפטים בעברית'),
   events: z
@@ -41,6 +45,7 @@ export function normalize(c: Classification, allowedTypes: string[]): Classifica
     docType: allowedTypes.includes(c.docType) ? c.docType : 'אחר',
     docDate: ISO.test(c.docDate) ? c.docDate : '',
     party: c.party.trim().slice(0, 200),
+    field: LEGAL_FIELDS.includes(c.field) ? c.field : 'אחר',
     topics: c.topics.map((t) => t.trim()).filter(Boolean).slice(0, 6),
     summary: c.summary.trim().slice(0, 2000),
     events: c.events

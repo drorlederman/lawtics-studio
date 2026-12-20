@@ -461,3 +461,27 @@ dl.details dd { margin: 0; }
   color: #3d4656;
   line-height: 1.5;
 }
+
+/* ספריית דוגמאות */
+.dialog-wide { width: min(860px, calc(100vw - 32px)); }
+.upload-bar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.upload-bar .field { margin: 0; min-width: 200px; }
+textarea.redacted { font-family: 'Frank Ruhl Libre', serif; font-size: 0.95rem; line-height: 1.7; resize: vertical; }
+.example-text {
+  white-space: pre-wrap;
+  font-family: 'Frank Ruhl Libre', serif;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  max-height: 60vh;
+  overflow: auto;
+  background: #faf9f6;
+  border: 1px solid #e3dfd5;
+  border-radius: 10px;
+  padding: 16px;
+}
+.plain-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.plain-list li { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.sub-awaiting-user { color: #8a5a00; }
+.sub-pending-review { color: #1f3a5f; }
+.sub-approved { color: #1d6b3a; }
+.sub-rejected { color: #a12d2d; }
