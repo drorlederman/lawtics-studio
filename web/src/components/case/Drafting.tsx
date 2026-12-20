@@ -287,6 +287,12 @@ export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () =
                   </span>
                 </div>
                 {d.status === 'failed' && <p className="error-text small">{DRAFT_ERRORS[d.processingError ?? 'failed'] ?? DRAFT_ERRORS.failed}</p>}
+                {d.status === 'failed' && d.processingErrorDetail && (
+                  <details className="muted small">
+                    <summary>פרטים טכניים</summary>
+                    <code dir="ltr">{d.processingErrorDetail}</code>
+                  </details>
+                )}
               </div>
               <div className="doc-actions">
                 {d.status === 'ready' && (

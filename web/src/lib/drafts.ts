@@ -33,6 +33,7 @@ export interface DraftDoc {
   draft?: DraftBody;
   docxPath?: string;
   processingError?: string;
+  processingErrorDetail?: string;
   createdAt?: Timestamp;
 }
 
@@ -47,6 +48,7 @@ export const DRAFT_ERRORS: Record<string, string> = {
   refused: 'המודל סירב לנסח את הבקשה. נסו לנסח את ההנחיות אחרת.',
   'too-long': 'הטיוטה ארוכה מדי לבקשה אחת. נסו לצמצם את ההיקף.',
   failed: 'הניסוח נכשל. נסו שוב.',
+  'model-quota': 'הגעתם למכסת השימוש במודל ב-Google Cloud (Vertex AI). יש לבקש הגדלת מכסה, ואז לנסות שוב.',
 };
 
 export type ExampleRef = { kind: 'personal' | 'org' | 'global'; id: string };

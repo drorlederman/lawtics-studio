@@ -1,11 +1,14 @@
 import { logger } from 'firebase-functions/v2';
 import { CLASSIFY_MODEL, DRAFT_MODEL } from '../config';
 
-/** שגיאות שמעידות שהמודל עצמו לא זמין בפרויקט או באזור (ולא תקלה רגעית) */
+/**
+ * שגיאות שבהן כדאי לעבור למודל אחר: המודל לא זמין בפרויקט או באזור, או שהמכסה שלו ב-Vertex נגמרה
+ * (בפרויקט חדש המכסה של Haiku נמוכה מאוד, ו-429 חוזר מיד)
+ */
 function modelUnavailable(err: unknown): boolean {
   const status = (err as { status?: number }).status;
   const msg = String(err);
-  return status === 404 || status === 403 || /not found|not.*available|publisher model|permission/i.test(msg);
+  return status === 404 || status === 403 || status === 429 || /not found|not.*available|publisher model|permission|quota exceeded/i.test(msg);
 }
 
 /**

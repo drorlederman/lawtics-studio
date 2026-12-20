@@ -33,6 +33,7 @@ export interface EditDoc {
   comments?: number;
   outputPath?: string;
   processingError?: string;
+  processingErrorDetail?: string;
   createdAt?: Timestamp;
 }
 
@@ -44,6 +45,7 @@ export const EDIT_STATUS: Record<EditStatus, string> = {
 };
 
 export const EDIT_ERRORS: Record<string, string> = {
+  'model-quota': 'הגעתם למכסת השימוש במודל ב-Google Cloud (Vertex AI). יש לבקש הגדלת מכסה, ואז לנסות שוב.',
   refused: 'המודל סירב לערוך את המסמך. נסו לנסח את ההנחיות אחרת.',
   'too-long': 'רשימת השינויים ארוכה מדי לבקשה אחת. נסו לצמצם את ההיקף.',
   'too-large': 'הקובץ גדול מדי לעריכה (עד 20MB).',

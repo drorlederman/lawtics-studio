@@ -14,6 +14,7 @@ import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
 import { detectDocType } from './detect';
+import { errorDetail } from '../lib/models';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -226,8 +227,10 @@ export const onDraftRequested = onDocumentCreated(
     } catch (err) {
       logger.error('drafting failed', { orgId, caseId, draftId, err: String(err) });
       const msg = String(err);
-      const code = msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : 'failed';
-      await ref.update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() }).catch(() => undefined);
+      const code = msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
+      await ref
+        .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
+        .catch(() => undefined);
     }
   },
 );
