@@ -10,7 +10,6 @@ import {
   deleteDraft,
   downloadDraft,
   requestDraft,
-  suggestDocType,
   watchDrafts,
   type DraftBody,
   type DraftDoc,
@@ -72,14 +71,6 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   const [personal, setPersonal] = useState<Example[]>([]);
   const [org, setOrg] = useState<Example[]>([]);
   const [global, setGlobal] = useState<GlobalExample[]>([]);
-  // סוג המסמך מזוהה אוטומטית מהתיאור, עד שהמשתמש משנה אותו בעצמו
-  const [docType, setDocType] = useState('');
-  const [category, setCategory] = useState('');
-  const [manual, setManual] = useState(false);
-  const [detecting, setDetecting] = useState(false);
-  const [detected, setDetected] = useState<'' | 'sure' | 'unsure' | 'error'>('');
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const seq = useRef(0);
   const [sources, setSources] = useState<string[]>([]);
   const [examples, setExamples] = useState<ExampleRef[]>([]);
   const [instructions, setInstructions] = useState('');
@@ -122,42 +113,14 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     }
     setUploading('');
   }
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  function detect(text: string, force = false) {
-    clearTimeout(timer.current);
-    if (manual && !force) return;
-    if (text.trim().length < 15) {
-      seq.current++;
-      setDocType('');
-      setCategory('');
-      setDetected('');
-      return;
-    }
-    timer.current = setTimeout(() => {
-      const mine = ++seq.current;
-      setDetecting(true);
-      suggestDocType({ orgId: c.orgId, caseId: c.id, text: text.trim() })
-        .then((r) => {
-          if (mine !== seq.current) return;
-          setDocType(r.docType);
-          setCategory(r.category);
-          setDetected(r.confident ? 'sure' : 'unsure');
-        })
-        .catch(() => mine === seq.current && setDetected('error'))
-        .finally(() => mine === seq.current && setDetecting(false));
-    }, force ? 0 : 1200);
-  }
-
   const exampleOptions = useMemo(() => {
-    const match = (type?: string) => !!type && (type === docType || type === category);
-    const ok = (t: string, type?: string) => t === c.track || match(type);
+        const ok = (t: string) => t === c.track;
     return [
-      ...personal.filter((e) => e.status === 'ready' && ok(e.track, e.docType)).map((e) => ({ ref: { kind: 'personal' as const, id: e.id }, label: e.title || e.name, where: 'שלי', type: e.docType })),
-      ...org.filter((e) => e.status === 'ready' && ok(e.track, e.docType)).map((e) => ({ ref: { kind: 'org' as const, id: e.id }, label: e.title || e.name, where: 'הארגון', type: e.docType })),
-      ...global.filter((g) => ok(g.track, g.docType)).map((g) => ({ ref: { kind: 'global' as const, id: g.id }, label: g.title, where: 'כללית', type: g.docType })),
-    ].sort((a, b) => Number(match(b.type)) - Number(match(a.type)));
-  }, [personal, org, global, c.track, docType, category]);
+      ...personal.filter((e) => e.status === 'ready' && ok(e.track)).map((e) => ({ ref: { kind: 'personal' as const, id: e.id }, label: e.title || e.name, where: 'שלי', type: e.docType })),
+      ...org.filter((e) => e.status === 'ready' && ok(e.track)).map((e) => ({ ref: { kind: 'org' as const, id: e.id }, label: e.title || e.name, where: 'הארגון', type: e.docType })),
+      ...global.filter((g) => ok(g.track)).map((g) => ({ ref: { kind: 'global' as const, id: g.id }, label: g.title, where: 'כללית', type: g.docType })),
+    ];
+  }, [personal, org, global, c.track]);
 
   const toggle = <T,>(list: T[], item: T, eq: (a: T, b: T) => boolean, max: number) =>
     list.some((x) => eq(x, item)) ? list.filter((x) => !eq(x, item)) : list.length < max ? [...list, item] : list;
@@ -167,7 +130,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await requestDraft({ orgId: c.orgId, caseId: c.id, docType: docType.trim(), sourceDocIds: sources, ...(targetId && sources.includes(targetId) ? { targetDocId: targetId } : {}), examples, instructions: instructions.trim(), useStyle });
+      await requestDraft({ orgId: c.orgId, caseId: c.id, sourceDocIds: sources, ...(targetId && sources.includes(targetId) ? { targetDocId: targetId } : {}), examples, instructions: instructions.trim(), useStyle });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -185,59 +148,14 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
           value={instructions}
           onChange={(e) => {
             setInstructions(e.target.value);
-            detect(e.target.value);
           }}
           maxLength={5000}
           placeholder="למשל: הודעת ערר על החלטת השחרור מיום ... להדגיש את המסוכנות ואת הפגיעה בעדים"
         />
       </label>
-      <div className="field">
-        <span>סוג המסמך</span>
-        {manual ? (
-          <input
-            aria-label="סוג המסמך"
-            value={docType}
-            onChange={(e) => {
-              setDocType(e.target.value);
-              setCategory('');
-            }}
-            maxLength={100}
-            autoFocus
-          />
-        ) : (
-          <div className={`detected-type ${docType ? '' : 'empty'}`} aria-live="polite">
-            {detecting
-              ? 'מזהה מהתיאור…'
-              : docType ||
-                (detected === 'error'
-                  ? 'לא הצלחתי לזהות כרגע. הסוג ייקבע בזמן הניסוח.'
-                  : instructions.trim().length >= 15
-                    ? 'לא זוהה. פרטו בתיאור איזה מסמך צריך.'
-                    : 'ייקבע אוטומטית לפי התיאור')}
-          </div>
-        )}
-        <span className="muted small">
-          {manual ? (
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() => {
-                setManual(false);
-                detect(instructions, true);
-              }}
-            >
-              חזרה לזיהוי אוטומטי
-            </button>
-          ) : (
-            <>
-              {detected === 'unsure' && docType && 'הזיהוי לא ודאי. '}
-              <button type="button" className="link-btn" onClick={() => setManual(true)}>
-                תיקון ידני
-              </button>
-            </>
-          )}
-        </span>
-      </div>
+      <p className="muted small" style={{ margin: 0 }}>
+        סוג המסמך נקבע אוטומטית לפי מה שכתבתם כאן בלבד.
+      </p>
       <fieldset className="field">
         <legend>מסמכים שהטיוטה תתבסס עליהם</legend>
         {listed.length === 0 && !uploading && <p className="muted small">אין עדיין מסמכים מעובדים בתיק. אפשר לצרף מסמך כאן.</p>}
@@ -322,7 +240,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button className="btn" disabled={busy || !!uploading || pending.length > 0 || (!docType.trim() && instructions.trim().length < 10)}>
+        <button className="btn" disabled={busy || !!uploading || pending.length > 0 || instructions.trim().length < 10}>
           {busy ? 'שולח…' : 'ניסוח טיוטה'}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onDone}>

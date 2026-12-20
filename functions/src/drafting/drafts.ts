@@ -39,8 +39,6 @@ export const requestDraft = onCall(
       z.object({
         orgId: id,
         caseId: id,
-        // ריק = זיהוי אוטומטי מתוך ההנחיות בזמן הניסוח
-        docType: z.string().trim().max(100).default(''),
         sourceDocIds: z.array(id).max(30).default([]),
         // המסמך שהטיוטה מתייחסת אליו ישירות (למשל ההחלטה שעליה מערערים); חייב להיות אחד ממסמכי המקור
         targetDocId: id.optional(),
@@ -61,8 +59,8 @@ export const requestDraft = onCall(
     if (input.targetDocId && !input.sourceDocIds.includes(input.targetDocId)) {
       throw new HttpsError('invalid-argument', 'המסמך המרכזי חייב להיות אחד ממסמכי המקור');
     }
-    if (!input.docType && input.instructions.length < 10) {
-      throw new HttpsError('invalid-argument', 'כתבו בהנחיות איזה מסמך צריך, או בחרו סוג מסמך');
+    if (input.instructions.length < 10) {
+      throw new HttpsError('invalid-argument', 'כתבו בשדה "מה צריך לנסח?" איזה מסמך צריך');
     }
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
     await requireQuota(user.uid, 'draft');
@@ -71,7 +69,8 @@ export const requestDraft = onCall(
     const batch = db.batch();
     batch.set(ref, {
       createdBy: user.uid,
-      docType: input.docType,
+      // סוג המסמך נקבע רק לפי הטקסט שהמשתמש כתב, בזמן הניסוח
+      docType: '',
       track,
       sourceDocIds: [...new Set(input.sourceDocIds)],
       ...(input.targetDocId ? { targetDocId: input.targetDocId } : {}),
