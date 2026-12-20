@@ -9,6 +9,7 @@ const base: Classification = {
   docType: 'כתב תביעה',
   docDate: '2026-03-01',
   party: 'התובע',
+  field: 'אזרחי',
   topics: ['חוזים'],
   summary: 'תקציר',
   events: [],
@@ -59,5 +60,26 @@ describe('searchText', () => {
     expect(searchText(text, terms('התביעה נתבע'))?.snippets[0]).toContain('כתב התביעה');
     expect(searchText('שלום עולם', terms('עולמ'))?.count).toBe(1);
     expect(searchText(text, terms('ערעור'))).toBeNull();
+  });
+});
+
+import { applyEntities, findLeaks, regexRedact } from '../src/documents/redact';
+
+describe('redaction', () => {
+  it('removes ids, phones, emails and plates', () => {
+    const { text, count } = regexRedact('ת"ז 123456782, טל 054-1234567, a.b@x.co.il, רכב 12-345-67');
+    expect(text).not.toMatch(/\d{5,}/);
+    expect(text).toContain('[טלפון]');
+    expect(text).toContain('[דוא"ל]');
+    expect(count).toBeGreaterThanOrEqual(4);
+  });
+  it('applies entities longest first', () => {
+    expect(applyEntities('משה כהן ומשה', [{ text: 'משה', kind: 'person' }, { text: 'משה כהן', kind: 'person' }])).toBe(
+      '[שם] ו[שם]',
+    );
+  });
+  it('finds leftovers', () => {
+    expect(findLeaks('הטלפון 03-1234567')).toEqual(['03-1234567']);
+    expect(findLeaks('סעיף 53 לחוק')).toEqual([]);
   });
 });

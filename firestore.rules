@@ -84,6 +84,15 @@ service cloud.firestore {
       return v is string && v.size() <= maxLen;
     }
 
+    // תיקון סיווג של דוגמה בספרייה
+    function validExampleEdit() {
+      let d = request.resource.data;
+      return isString(d.get('title', ''), 300)
+        && isString(d.get('docType', ''), 100)
+        && d.get('track', 'private') in ['judicial', 'private', 'prosecution']
+        && d.get('topics', []) is list && d.get('topics', []).size() <= 20;
+    }
+
     // ---------- משתמשים ----------
 
     match /users/{userId} {
@@ -100,6 +109,21 @@ service cloud.firestore {
       match /styleSamples/{sampleId} {
         allow read, write: if signedIn() && uid() == userId;
       }
+
+      // ספרייה אישית: רק בעל הספרייה. שדות העיבוד נכתבים בשרת.
+      match /examples/{exampleId} {
+        allow read, delete: if signedIn() && uid() == userId;
+        allow create: if signedIn() && uid() == userId
+          && request.resource.data.keys().hasOnly(['name', 'storagePath', 'contentType', 'size', 'track', 'status', 'createdAt'])
+          && request.resource.data.status == 'uploaded'
+          && request.resource.data.track in ['judicial', 'private', 'prosecution']
+          && isString(request.resource.data.name, 500)
+          && request.resource.data.storagePath is string
+          && request.resource.data.storagePath.matches('^users/' + userId + '/examples/[^/]+$');
+        allow update: if signedIn() && uid() == userId
+          && onlyChanges(['title', 'docType', 'topics', 'track', 'manualOverride', 'updatedAt'])
+          && validExampleEdit();
+      }
     }
 
     // תור מיילים: שרת בלבד
@@ -110,6 +134,20 @@ service cloud.firestore {
     // ספרייה כללית: קריאה לכל משתמש מאומת, כתיבה רק מהשרת (אחרי השחרה ואישור)
     match /globalLibrary/{exampleId} {
       allow read: if signedIn();
+      allow write: if false;
+      match /content/{part} {
+        allow read: if signedIn();
+        allow write: if false;
+      }
+    }
+
+    // הצעות לספרייה הכללית (טקסט מושחר): המגיש ומנהלי מערכת בלבד. כתיבה מהשרת.
+    match /globalSubmissions/{submissionId} {
+      allow read: if signedIn()
+        && (resource.data.submitterUid == uid()
+          // מנהל מערכת רואה הצעה רק אחרי שהמגיש בדק ואישר את ההשחרה
+          || (request.auth.token.get('platformAdmin', false) == true
+              && resource.data.status in ['pending-review', 'approved', 'rejected']));
       allow write: if false;
     }
 
@@ -195,10 +233,18 @@ service cloud.firestore {
       match /library/{exampleId} {
         allow read: if isActiveMember(orgId);
         allow create: if isActiveMember(orgId) && orgRole(orgId) != 'viewer'
-          && request.resource.data.authorUid == uid();
+          && request.resource.data.authorUid == uid()
+          && request.resource.data.keys().hasOnly(['name', 'storagePath', 'contentType', 'size', 'track', 'status', 'createdAt', 'authorUid'])
+          && request.resource.data.status == 'uploaded'
+          && request.resource.data.track in ['judicial', 'private', 'prosecution']
+          && isString(request.resource.data.name, 500)
+          && request.resource.data.storagePath is string
+          // הקובץ חייב להיות בתיקייה של המעלה עצמו, כדי שאי אפשר יהיה "לאמץ" קובץ של אחר
+          && request.resource.data.storagePath.matches('^orgs/' + orgId + '/library/' + uid() + '/[^/]+$');
         allow update: if isActiveMember(orgId)
           && (resource.data.authorUid == uid() || orgRole(orgId) == 'admin')
-          && request.resource.data.authorUid == resource.data.authorUid;
+          && onlyChanges(['title', 'docType', 'topics', 'track', 'manualOverride', 'updatedAt'])
+          && validExampleEdit();
         allow delete: if isActiveMember(orgId)
           && (resource.data.authorUid == uid() || orgRole(orgId) == 'admin');
       }

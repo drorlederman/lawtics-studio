@@ -69,11 +69,31 @@ service firebase.storage {
       allow write: if false;
     }
 
-    match /orgs/{orgId}/library/{fileName} {
+    // ספריית הארגון: כל מעלה בתיקייה שלו
+    match /orgs/{orgId}/library/{uploaderId}/{fileName} {
       allow read: if isActiveMember(orgId);
-      allow create: if isActiveMember(orgId) && member(orgId).data.role != 'viewer'
+      allow create: if resource == null && request.auth.uid == uploaderId
+        && isActiveMember(orgId) && member(orgId).data.role != 'viewer'
         && allowedType() && withinSize();
+      allow update, delete: if false; // מחיקה דרך השרת, עם מחיקת הרשומה
+    }
+
+    // טקסט שחולץ מדוגמאות הארגון: קריאה לחברי הארגון, כתיבה מהשרת
+    match /orgs/{orgId}/generated/{allPaths=**} {
+      allow read: if isActiveMember(orgId);
+      allow write: if false;
+    }
+
+    // ספרייה אישית
+    match /users/{userId}/examples/{fileName} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if resource == null && signedIn() && request.auth.uid == userId && allowedType() && withinSize();
       allow update, delete: if false;
+    }
+
+    match /users/{userId}/generated/{allPaths=**} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow write: if false;
     }
 
     match /users/{userId}/styleSamples/{fileName} {

@@ -6,13 +6,17 @@
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 
 const P = 'demo-lawtics';
 const AUTH = 'http://127.0.0.1:9099';
 const FN = `http://127.0.0.1:5001/${P}/me-west1`;
 const FS = `http://127.0.0.1:8080/v1/projects/${P}/databases/(default)/documents`;
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
-initializeApp({ projectId: P });
+process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8080';
+process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= '127.0.0.1:9199';
+initializeApp({ projectId: P, storageBucket: `${P}.appspot.com` });
 
 const post = async (url, body, token) => {
   const r = await fetch(url, {
@@ -156,6 +160,46 @@ await rejects(
   'FAILED_PRECONDITION',
   'אי אפשר להסיר את אחראי התיק האחרון',
 );
+
+console.log('ספריית דוגמאות');
+{
+  // העלאה ישירה (כמו מהלקוח), ואז העיבוד בשרת
+  const path = `users/${adminUid}/examples/e1-sample.txt`;
+  await getStorage().bucket().file(path).save('ערר על החלטת שחרור. העורר משה כהן, ת"ז 123456782, טלפון 054-1234567.', {
+    contentType: 'text/plain',
+  });
+  await getFirestore().doc(`users/${adminUid}/examples/e1`).set({
+    name: 'sample.txt', storagePath: path, contentType: 'text/plain', size: 70, track: 'prosecution', status: 'uploaded',
+  });
+  let status = '';
+  for (let i = 0; i < 30 && status !== 'ready'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    status = (await getFirestore().doc(`users/${adminUid}/examples/e1`).get()).get('status');
+  }
+  assert.equal(status, 'ready');
+  console.log('  ✓ דוגמה אישית עובדה');
+
+  await rejects(
+    call('proposeGlobalExample', { kind: 'personal', exampleId: 'e1' }, lawyerToken),
+    'NOT_FOUND',
+    'אי אפשר לתרום דוגמה של משתמש אחר',
+  );
+  const { id } = await call('proposeGlobalExample', { kind: 'personal', exampleId: 'e1' }, adminToken);
+  const sub = (await getFirestore().doc(`globalSubmissions/${id}`).get()).data();
+  assert.ok(!sub.redactedText.includes('123456782') && !sub.redactedText.includes('054-1234567'));
+  console.log('  ✓ השחרה אוטומטית של ת"ז וטלפון');
+
+  await rejects(
+    call('confirmGlobalSubmission', { id, title: 'ערר', text: sub.redactedText + ' טלפון נוסף 03-1234567 '.repeat(3) }, adminToken),
+    'FAILED_PRECONDITION',
+    'שליחה עם פרט מזהה שנשאר נחסמת',
+  );
+  await call('confirmGlobalSubmission', { id, title: 'ערר על החלטת שחרור', text: sub.redactedText.replace('משה כהן', '[שם]').padEnd(60, ' ') }, adminToken);
+  await rejects(call('reviewGlobalSubmission', { id, approve: true }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת מאשר פרסום');
+  const { globalId } = await call('reviewGlobalSubmission', { id, approve: true }, adminToken);
+  assert.equal(await readDoc(`globalLibrary/${globalId}/content/text`, lawyerToken), 200);
+  console.log('  ✓ אחרי אישור, הדוגמה גלויה לכל משתמש מחובר');
+}
 
 console.log('ניהול חברים');
 await rejects(
