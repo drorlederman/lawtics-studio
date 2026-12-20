@@ -139,7 +139,7 @@ function Members() {
         )}
         {invites.length > 0 && (
           <div className="table-wrap">
-            <table>
+            <table className="stack-table">
               <caption className="sr-only">הזמנות ממתינות</caption>
               <thead>
                 <tr>
@@ -152,7 +152,7 @@ function Members() {
                 {invites.map((i) => (
                   <tr key={i.id}>
                     <td dir="ltr" style={{ textAlign: 'right' }}>{i.email}</td>
-                    <td>{ORG_ROLE_LABELS[i.role]}</td>
+                    <td data-label="תפקיד">{ORG_ROLE_LABELS[i.role]}</td>
                     <td>
                       <button className="link-btn" onClick={() => void onRevoke(i.id)}>
                         ביטול
@@ -169,7 +169,7 @@ function Members() {
       <section className="card" aria-labelledby="members-h">
         <h2 id="members-h">חברי הארגון</h2>
         <div className="table-wrap">
-          <table>
+          <table className="stack-table">
             <thead>
               <tr>
                 <th>שם</th>
@@ -182,8 +182,12 @@ function Members() {
             <tbody>
               {members.map((m) => (
                 <tr key={m.uid}>
-                  <td>{m.displayName || '—'}</td>
-                  <td dir="ltr" style={{ textAlign: 'right' }}>{m.email}</td>
+                  <td className={m.displayName ? '' : 'empty-dash'}>
+                    <strong>{m.displayName || '—'}</strong>
+                  </td>
+                  <td dir="ltr" style={{ textAlign: 'right' }}>
+                    {m.email}
+                  </td>
                   <td>
                     <select
                       aria-label={`תפקיד של ${m.email}`}
@@ -197,7 +201,7 @@ function Members() {
                       ))}
                     </select>
                   </td>
-                  <td className={m.status === 'suspended' ? 'status-suspended' : ''}>
+                  <td data-label="סטטוס" className={m.status === 'suspended' ? 'status-suspended' : ''}>
                     {m.status === 'active' ? 'פעיל' : 'מושעה'}
                   </td>
                   <td>

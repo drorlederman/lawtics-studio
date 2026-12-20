@@ -146,6 +146,7 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
   const [typeFilter, setTypeFilter] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const versionInput = useRef<HTMLInputElement>(null);
   const versionTarget = useRef<{ root: string; next: number; from: CaseDocument } | null>(null);
 
@@ -239,11 +240,21 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
             <path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" />
           </svg>
           <div>
-            <strong>גררו לכאן קבצים</strong>
-            <span className="muted"> או </span>
-            <button type="button" className="link-btn" onClick={() => input.current?.click()}>
-              בחרו מהמחשב
-            </button>
+            <span className="only-hover">
+              <strong>גררו לכאן קבצים</strong>
+              <span className="muted"> או </span>
+              <button type="button" className="link-btn" onClick={() => input.current?.click()}>
+                בחרו מהמחשב
+              </button>
+            </span>
+            <span className="only-touch dropzone-touch">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => input.current?.click()}>
+                בחירת קבצים
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => camera.current?.click()}>
+                צילום מסמך
+              </button>
+            </span>
             <p className="muted small">PDF, Word, תמונות וסריקות, עד 100MB לקובץ</p>
           </div>
           <input
@@ -251,6 +262,17 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
             type="file"
             multiple
             accept={ACCEPT}
+            hidden
+            onChange={(e) => {
+              void uploadFiles([...(e.target.files ?? [])]);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={camera}
+            type="file"
+            accept="image/*"
+            capture="environment"
             hidden
             onChange={(e) => {
               void uploadFiles([...(e.target.files ?? [])]);
