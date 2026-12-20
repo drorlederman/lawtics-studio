@@ -1,0 +1,181 @@
+import { onDocumentCreated, onDocumentDeleted } from 'firebase-functions/v2/firestore';
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
+import { getStorage } from 'firebase-admin/storage';
+import { z } from 'zod';
+import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
+import { db, FieldValue } from '../lib/firebase';
+import { getMember, parse, requireUser } from '../lib/guard';
+import { canEditCase, TRACKS, type Track } from '../lib/roles';
+import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
+import { planEdits } from './agent';
+import { applyEdits, readParagraphs } from './ooxml';
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const MAX_DOCX_BYTES = 20 * 1024 * 1024;
+
+/** מקור העריכה: מסמך שהועלה לתיק, טיוטה שנוצרה, או תוצאה של עריכה קודמת */
+const sourceSchema = z.object({ kind: z.enum(['document', 'draft', 'edit']), id });
+type Source = z.infer<typeof sourceSchema>;
+
+interface EditRequest {
+  createdBy: string;
+  source: Source;
+  sourceName: string;
+  instructions: string;
+  mode: 'track' | 'direct';
+  withComments: boolean;
+  author: string;
+}
+
+/**
+ * הנתיב ב-Storage נגזר בשרת. גם כשהוא נלקח מרשומת מסמך, בודקים שהוא בתיקיית המסמכים של התיק,
+ * כדי שרשומה לא תוכל להפנות לקובץ של תיק אחר.
+ */
+async function resolveSource(casePath: string, src: Source): Promise<{ path: string; name: string } | null> {
+  if (src.kind === 'document') {
+    const d = await db.doc(`${casePath}/documents/${src.id}`).get();
+    if (!d.exists) return null;
+    const path = String(d.get('storagePath') ?? '');
+    const name = String(d.get('name') ?? '');
+    const isDocx = d.get('contentType') === DOCX || /\.docx$/i.test(name);
+    if (!isDocx || !path.startsWith(`${casePath}/documents/`) || path.includes('..')) return null;
+    return { path, name: d.get('title') || name };
+  }
+  const coll = src.kind === 'draft' ? 'drafts' : 'edits';
+  const d = await db.doc(`${casePath}/${coll}/${src.id}`).get();
+  if (!d.exists || d.get('status') !== 'ready') return null;
+  const name = src.kind === 'draft' ? `טיוטה: ${d.get('docType') ?? ''}` : `עריכה של ${d.get('sourceName') ?? 'מסמך'}`;
+  return { path: `${casePath}/generated/${coll}/${src.id}.docx`, name };
+}
+
+export const requestEdit = onCall(
+  { region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() },
+  async (req) => {
+    const user = requireUser(req);
+    const input = parse(
+      z.object({
+        orgId: id,
+        caseId: id,
+        source: sourceSchema,
+        instructions: z.string().trim().max(5000).default(''),
+        mode: z.enum(['track', 'direct']).default('track'),
+        withComments: z.boolean().default(true),
+        author: z.string().trim().max(100).default(''),
+      }),
+      req.data,
+    );
+    const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
+    const [member, access] = await Promise.all([
+      getMember(input.orgId, user.uid),
+      db.doc(`${casePath}/access/${user.uid}`).get(),
+    ]);
+    if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
+    const src = await resolveSource(casePath, input.source);
+    if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
+
+    const author = input.author || String(req.auth?.token.name ?? '') || 'Lawtics';
+    const ref = db.collection(`${casePath}/edits`).doc();
+    await ref.set({
+      createdBy: user.uid,
+      source: input.source,
+      sourceName: String(src.name).slice(0, 300),
+      instructions: input.instructions,
+      mode: input.mode,
+      withComments: input.withComments,
+      author,
+      status: 'queued',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { editId: ref.id };
+  },
+);
+
+export const onEditRequested = onDocumentCreated(
+  { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/edits/{editId}' },
+  async (event) => {
+    const { orgId, caseId, editId } = event.params;
+    const casePath = `orgs/${orgId}/cases/${caseId}`;
+    const ref = db.doc(`${casePath}/edits/${editId}`);
+    const req = await claim<EditRequest>(ref);
+    if (!req) return;
+    const bucket = getStorage().bucket();
+    try {
+      const [member, access, caseSnap] = await Promise.all([
+        getMember(orgId, req.createdBy),
+        db.doc(`${casePath}/access/${req.createdBy}`).get(),
+        db.doc(casePath).get(),
+      ]);
+      if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
+      const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
+
+      const src = await resolveSource(casePath, req.source);
+      if (!src) throw new Error('source-missing');
+      const file = bucket.file(src.path);
+      const [meta] = await file.getMetadata();
+      if (Number(meta.size ?? 0) > MAX_DOCX_BYTES) throw new Error('source-too-large');
+      const [buf] = await file.download();
+
+      const paragraphs = await readParagraphs(buf);
+      const plan = await planEdits(projectId(), {
+        track,
+        docTitle: src.name,
+        paragraphs,
+        instructions: req.instructions,
+        withComments: req.withComments,
+      });
+      const result = await applyEdits(
+        buf,
+        plan.edits,
+        req.withComments ? plan.comments : [],
+        { mode: req.mode, author: req.author || 'Lawtics' },
+      );
+      const outputPath = `${casePath}/generated/edits/${editId}.docx`;
+      await bucket.file(outputPath).save(result.buffer, { contentType: DOCX, resumable: false });
+      if (!(await ref.get()).exists) {
+        await bucket.file(outputPath).delete({ ignoreNotFound: true });
+        return;
+      }
+      const failedSet = new Set(result.failed.map((f) => `${f.paragraph}\u0000${f.find}`));
+      await ref.update({
+        status: 'ready',
+        summary: plan.summary.slice(0, 2000),
+        changes: plan.edits.slice(0, 300).map((e) => ({
+          paragraph: e.paragraph,
+          find: e.find.slice(0, 1000),
+          replace: e.replace.slice(0, 1000),
+          reason: e.reason.slice(0, 500),
+          applied: !failedSet.has(`${e.paragraph}\u0000${e.find}`),
+        })),
+        applied: result.applied,
+        failedCount: result.failed.length,
+        comments: result.comments,
+        outputPath,
+        completedAt: FieldValue.serverTimestamp(),
+        processingStartedAt: FieldValue.delete(),
+      });
+    } catch (err) {
+      logger.error('editing failed', { orgId, caseId, editId, err: String(err) });
+      const msg = String(err);
+      const code = msg.includes('refused')
+        ? 'refused'
+        : msg.includes('too-long')
+          ? 'too-long'
+          : msg.includes('too-large')
+            ? 'too-large'
+            : msg.includes('not a docx')
+              ? 'not-docx'
+              : 'failed';
+      await ref.update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() }).catch(() => undefined);
+    }
+  },
+);
+
+export const onEditDeleted = onDocumentDeleted(
+  { region: REGION, document: 'orgs/{orgId}/cases/{caseId}/edits/{editId}' },
+  async (e) => {
+    const { orgId, caseId, editId } = e.params;
+    await getStorage().bucket().file(`orgs/${orgId}/cases/${caseId}/generated/edits/${editId}.docx`).delete({ ignoreNotFound: true });
+  },
+);

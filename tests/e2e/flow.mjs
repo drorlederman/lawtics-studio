@@ -195,6 +195,37 @@ console.log('ניסוח');
   const law = await getFirestore().collection(`orgs/${orgId}/cases/${caseId}/caselaw`).get();
   assert.equal(law.size, 1);
   console.log('  ✓ ההפניות נשמרו בלשונית פסיקה');
+
+  // עריכה של הטיוטה שנוצרה, עם סימון שינויים והערה
+  await rejects(
+    call('requestEdit', { orgId, caseId, source: { kind: 'draft', id: 'nope' } }, adminToken),
+    'FAILED_PRECONDITION',
+    'עריכה רק של קובץ Word קיים',
+  );
+  const { editId } = await call('requestEdit', { orgId, caseId, source: { kind: 'draft', id: draftId }, instructions: 'הגהה', mode: 'track' }, adminToken);
+  const eref = getFirestore().doc(`orgs/${orgId}/cases/${caseId}/edits/${editId}`);
+  let e = {};
+  for (let i = 0; i < 40 && e.status !== 'ready' && e.status !== 'failed'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    e = (await eref.get()).data() ?? {};
+  }
+  assert.equal(e.status, 'ready', JSON.stringify(e));
+  assert.equal(e.applied, 1, JSON.stringify(e));
+  assert.equal(e.comments, 1);
+  const [edited] = await getStorage().bucket().file(e.outputPath).download();
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(edited);
+  const docXml = await zip.file('word/document.xml').async('string');
+  assert.ok(docXml.includes('<w:ins ') && docXml.includes('<w:commentReference'));
+  console.log('  ✓ עריכה עם סימון שינויים והערה בשוליים');
+  await eref.delete();
+  let still = true;
+  for (let i = 0; i < 30 && still; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    [still] = await getStorage().bucket().file(e.outputPath).exists();
+  }
+  assert.ok(!still);
+  console.log('  ✓ מחיקת עריכה מוחקת את הקובץ');
 }
 
 console.log('ספריית דוגמאות');

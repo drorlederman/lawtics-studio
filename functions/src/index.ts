@@ -21,3 +21,4 @@ export {
 } from './documents/library';
 export { requestDraft, onDraftRequested, onDraftDeleted } from './drafting/drafts';
 export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from './drafting/style';
+export { requestEdit, onEditRequested, onEditDeleted } from './editing/edits';
