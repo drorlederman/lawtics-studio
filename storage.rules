@@ -97,8 +97,9 @@ service firebase.storage {
     }
 
     match /users/{userId}/styleSamples/{fileName} {
-      allow read, delete: if signedIn() && request.auth.uid == userId;
-      allow create: if signedIn() && request.auth.uid == userId && allowedType() && withinSize();
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow delete: if false; // מחיקה דרך השרת, עם מחיקת הרשומה
+      allow create: if resource == null && signedIn() && request.auth.uid == userId && allowedType() && withinSize();
       allow update: if false;
     }
 

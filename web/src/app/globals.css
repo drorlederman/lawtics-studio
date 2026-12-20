@@ -517,3 +517,10 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 @media (max-width: 720px) {
   .paper { padding: 28px 20px; }
 }
+
+/* פרופיל סגנון */
+.profile-grid { display: grid; grid-template-columns: 160px 1fr; gap: 8px 16px; margin: 0; }
+.profile-grid dt { font-weight: 600; color: var(--ink); }
+.profile-grid dd { margin: 0; }
+.excerpt { margin: 0; padding: 10px 14px; border-inline-start: 3px solid #c9a45c; background: #faf9f6; font-family: 'Frank Ruhl Libre', serif; line-height: 1.7; }
+@media (max-width: 720px) { .profile-grid { grid-template-columns: 1fr; } }

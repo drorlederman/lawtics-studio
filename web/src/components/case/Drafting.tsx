@@ -74,6 +74,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   const [sources, setSources] = useState<string[]>([]);
   const [examples, setExamples] = useState<ExampleRef[]>([]);
   const [instructions, setInstructions] = useState('');
+  const [useStyle, setUseStyle] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -105,7 +106,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await requestDraft({ orgId: c.orgId, caseId: c.id, docType, sourceDocIds: sources, examples, instructions: instructions.trim() });
+      await requestDraft({ orgId: c.orgId, caseId: c.id, docType, sourceDocIds: sources, examples, instructions: instructions.trim(), useStyle });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -163,6 +164,10 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
           maxLength={5000}
           placeholder="למשל: ערר על החלטת השחרור מיום ... להדגיש את המסוכנות ואת הפגיעה בעדים"
         />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={useStyle} onChange={(e) => setUseStyle(e.target.checked)} />
+        <span>לכתוב בסגנון שלי (לפי הפרופיל בעמוד &quot;סגנון הכתיבה שלי&quot;, אם נבנה)</span>
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">

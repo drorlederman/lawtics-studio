@@ -161,6 +161,24 @@ await rejects(
   'אי אפשר להסיר את אחראי התיק האחרון',
 );
 
+console.log('פרופיל סגנון');
+{
+  await rejects(call('buildStyleProfile', {}, adminToken), 'FAILED_PRECONDITION', 'אין פרופיל בלי מסמכים');
+  const path = `users/${adminUid}/styleSamples/s1-a.txt`;
+  await getStorage().bucket().file(path).save('בית המשפט הנכבד מתבקש להורות כדלקמן. '.repeat(20), { contentType: 'text/plain' });
+  await getFirestore().doc(`users/${adminUid}/styleSamples/s1`).set({ name: 'a.txt', storagePath: path, contentType: 'text/plain', size: 10, status: 'uploaded' });
+  let st = '';
+  for (let i = 0; i < 30 && st !== 'ready'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    st = (await getFirestore().doc(`users/${adminUid}/styleSamples/s1`).get()).get('status');
+  }
+  assert.equal(st, 'ready');
+  const r = await call('buildStyleProfile', {}, adminToken);
+  assert.equal(r.sampleCount, 1);
+  assert.equal(await readDoc(`users/${adminUid}/styleProfile/current`, lawyerToken), 403);
+  console.log('  ✓ הפרופיל נבנה ופרטי לבעליו');
+}
+
 console.log('ניסוח');
 {
   const { draftId } = await call('requestDraft', { orgId, caseId, docType: 'ערר', instructions: 'בדיקה' }, adminToken);

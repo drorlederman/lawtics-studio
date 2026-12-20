@@ -67,7 +67,7 @@ function Shell({ children }: { children: ReactNode }) {
     },
 
     { href: '/library', label: 'ספריית דוגמאות', icon: 'library' },
-    { href: '/style', label: 'סגנון הכתיבה שלי', icon: 'style', soon: true },
+    { href: '/style', label: 'סגנון הכתיבה שלי', icon: 'style' },
     { href: '/admin/members', label: 'משתמשים והרשאות', icon: 'users', show: currentOrg?.role === 'admin' },
     { href: '/admin/orgs', label: 'ארגונים (מנהל מערכת)', icon: 'org', show: platformAdmin },
   ];
