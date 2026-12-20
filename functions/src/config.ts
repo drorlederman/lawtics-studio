@@ -30,3 +30,6 @@ export const CLASSIFY_MODEL = defineString('CLASSIFY_MODEL', { default: 'claude-
 
 /** מודל ההשחרה לפני פרסום בספרייה הכללית. דיוק חשוב כאן יותר מעלות, ולכן Opus. */
 export const REDACT_MODEL = defineString('REDACT_MODEL', { default: 'claude-opus-5-5' });
+
+/** מודל הניסוח (לפי האפיון: Claude Opus לניסוח ולבדיקה) */
+export const DRAFT_MODEL = defineString('DRAFT_MODEL', { default: 'claude-opus-5-5' });

@@ -60,6 +60,7 @@ jobs:
           VERTEX_REGION=${{ vars.VERTEX_REGION || 'eu' }}
           CLASSIFY_MODEL=${{ vars.CLASSIFY_MODEL || 'claude-haiku-5-5' }}
           REDACT_MODEL=${{ vars.REDACT_MODEL || 'claude-opus-5-5' }}
+          DRAFT_MODEL=${{ vars.DRAFT_MODEL || 'claude-opus-5-5' }}
           EOF
       - name: Enable document processing APIs
         run: gcloud services enable documentai.googleapis.com aiplatform.googleapis.com --project "$PROJECT_ID" || echo "::warning::Could not enable Document AI / Vertex AI APIs (enable them manually)"

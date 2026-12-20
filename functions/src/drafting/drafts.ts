@@ -1,0 +1,201 @@
+import { onDocumentCreated, onDocumentDeleted } from 'firebase-functions/v2/firestore';
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
+import { getStorage } from 'firebase-admin/storage';
+import { z } from 'zod';
+import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
+import { db, FieldValue } from '../lib/firebase';
+import { getMember, parse, requireUser } from '../lib/guard';
+import { canEditCase, TRACKS, type Track } from '../lib/roles';
+import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
+import { writeDraft, type DraftInput } from './agent';
+import { buildDocx } from './docx';
+import { citationKey } from './citations';
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
+const exampleRef = z.object({ kind: z.enum(['personal', 'org', 'global']), id });
+
+interface DraftRequest {
+  createdBy: string;
+  docType: string;
+  track: Track;
+  sourceDocIds: string[];
+  examples: Array<z.infer<typeof exampleRef>>;
+  instructions: string;
+}
+
+/** בקשת ניסוח: נשמרת כרשומה בתיק, והסוכן רץ ברקע (הטריגר למטה) */
+export const requestDraft = onCall(
+  { region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() },
+  async (req) => {
+    const user = requireUser(req);
+    const input = parse(
+      z.object({
+        orgId: id,
+        caseId: id,
+        docType: z.string().trim().min(1).max(100),
+        sourceDocIds: z.array(id).max(30).default([]),
+        examples: z.array(exampleRef).max(5).default([]),
+        instructions: z.string().trim().max(5000).default(''),
+      }),
+      req.data,
+    );
+    const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
+    const [member, access, caseSnap] = await Promise.all([
+      getMember(input.orgId, user.uid),
+      db.doc(`${casePath}/access/${user.uid}`).get(),
+      db.doc(casePath).get(),
+    ]);
+    if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
+    if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
+    const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
+
+    const ref = db.collection(`${casePath}/drafts`).doc();
+    await ref.set({
+      createdBy: user.uid,
+      docType: input.docType,
+      track,
+      sourceDocIds: [...new Set(input.sourceDocIds)],
+      examples: input.examples,
+      instructions: input.instructions,
+      status: 'queued',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { draftId: ref.id };
+  },
+);
+
+async function readText(path: string): Promise<string> {
+  try {
+    const [buf] = await getStorage().bucket().file(path).download();
+    return buf.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** טוען את הדוגמאות שהמשתמש בחר, רק ממקורות שמותר לו לקרוא */
+async function loadExamples(orgId: string, uid: string, refs: DraftRequest['examples']) {
+  const out: DraftInput['examples'] = [];
+  for (const r of refs) {
+    if (r.kind === 'personal') {
+      const s = await db.doc(`users/${uid}/examples/${r.id}`).get();
+      if (!s.exists) continue;
+      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: await readText(`users/${uid}/generated/examples/${r.id}.txt`) });
+    } else if (r.kind === 'org') {
+      const s = await db.doc(`orgs/${orgId}/library/${r.id}`).get();
+      if (!s.exists) continue;
+      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: await readText(`orgs/${orgId}/generated/library/${r.id}.txt`) });
+    } else {
+      const [meta, content] = await Promise.all([
+        db.doc(`globalLibrary/${r.id}`).get(),
+        db.doc(`globalLibrary/${r.id}/content/text`).get(),
+      ]);
+      if (!meta.exists) continue;
+      out.push({ title: meta.get('title'), docType: meta.get('docType'), text: String(content.get('text') ?? '') });
+    }
+  }
+  return out.filter((e) => e.text.trim());
+}
+
+export const onDraftRequested = onDocumentCreated(
+  { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/drafts/{draftId}' },
+  async (event) => {
+    const { orgId, caseId, draftId } = event.params;
+    const casePath = `orgs/${orgId}/cases/${caseId}`;
+    const ref = db.doc(`${casePath}/drafts/${draftId}`);
+    const req = await claim<DraftRequest>(ref);
+    if (!req) return;
+    try {
+      // הרשאה נבדקת שוב: ייתכן שהגישה הוסרה מאז הבקשה
+      const [member, access, caseSnap] = await Promise.all([
+        getMember(orgId, req.createdBy),
+        db.doc(`${casePath}/access/${req.createdBy}`).get(),
+        db.doc(casePath).get(),
+      ]);
+      if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
+      const c = caseSnap.data() ?? {};
+
+      const sources: DraftInput['sources'] = [];
+      for (const docId of req.sourceDocIds) {
+        const d = await db.doc(`${casePath}/documents/${docId}`).get();
+        if (!d.exists) continue;
+        const text = await readText(`${casePath}/generated/text/${docId}.txt`);
+        if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text });
+      }
+
+      const draft = await writeDraft(projectId(), {
+        track: req.track,
+        docType: req.docType,
+        instructions: req.instructions,
+        caseInfo: {
+          title: c.title,
+          caseNumber: c.caseNumber,
+          court: c.court,
+          judge: c.judge,
+          field: c.field,
+          parties: c.parties,
+        },
+        sources,
+        examples: await loadExamples(orgId, req.createdBy, req.examples),
+      });
+      const docxPath = `${casePath}/generated/drafts/${draftId}.docx`;
+      await getStorage()
+        .bucket()
+        .file(docxPath)
+        .save(await buildDocx(draft), {
+          contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          resumable: false,
+        });
+      // הטיוטה נמחקה בזמן הניסוח: לא כותבים כלום
+      if (!(await ref.get()).exists) {
+        await getStorage().bucket().file(docxPath).delete({ ignoreNotFound: true });
+        return;
+      }
+      // כל הפניה נשמרת בלשונית "פסיקה". הפניה קיימת לא נדרסת (גם לא האימות שלה), רק נרשם שהופיעה בטיוטה נוספת.
+      for (const ct of draft.citations) {
+        const key = citationKey(ct.citation);
+        if (!key) continue;
+        const lawRef = db.doc(`${casePath}/caselaw/${key}`);
+        await db.runTransaction(async (tx) => {
+          const cur = await tx.get(lawRef);
+          if (cur.exists) {
+            tx.update(lawRef, { draftIds: FieldValue.arrayUnion(draftId), updatedAt: FieldValue.serverTimestamp() });
+          } else {
+            tx.set(lawRef, {
+              citation: ct.citation.trim().slice(0, 500),
+              kind: ct.kind,
+              draftIds: [draftId],
+              source: 'draft',
+              verified: false,
+              createdAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+      }
+      await ref.update({
+        status: 'ready',
+        draft,
+        docxPath,
+        sourcesUsed: sources.length,
+        completedAt: FieldValue.serverTimestamp(),
+        processingStartedAt: FieldValue.delete(),
+      });
+    } catch (err) {
+      logger.error('drafting failed', { orgId, caseId, draftId, err: String(err) });
+      const msg = String(err);
+      const code = msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : 'failed';
+      await ref.update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() }).catch(() => undefined);
+    }
+  },
+);
+
+/** מחיקת טיוטה: מוחקים גם את קובץ ה-Word שנוצר */
+export const onDraftDeleted = onDocumentDeleted(
+  { region: REGION, document: 'orgs/{orgId}/cases/{caseId}/drafts/{draftId}' },
+  async (e) => {
+    const { orgId, caseId, draftId } = e.params;
+    await getStorage().bucket().file(`orgs/${orgId}/cases/${caseId}/generated/drafts/${draftId}.docx`).delete({ ignoreNotFound: true });
+  },
+);
