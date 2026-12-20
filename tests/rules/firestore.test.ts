@@ -107,6 +107,9 @@ describe('ארגון וחברים', () => {
     await assertFails(getDoc(doc(fs('partner'), `orgs/${ORG}/audit/e1`)));
     await assertFails(addDoc(collection(fs('admin'), `orgs/${ORG}/audit`), { action: 'fake' }));
     await assertFails(deleteDoc(doc(fs('admin'), `orgs/${ORG}/audit/e1`)));
+    // מונה איחוד הצפיות של היומן: שרת בלבד
+    await assertFails(getDoc(doc(fs('admin'), `orgs/${ORG}/auditThrottle/x`)));
+    await assertFails(setDoc(doc(fs('admin'), `orgs/${ORG}/auditThrottle/x`), { at: 1 }));
     await assertFails(addDoc(collection(fs('admin'), 'mail'), { to: 'a@b.c' }));
   });
 });

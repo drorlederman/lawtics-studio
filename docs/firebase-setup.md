@@ -81,3 +81,15 @@ done
 ```
 
 בנוסף, ב-Vertex AI Model Garden מפעילים את Claude Haiku 5.5 ואת Claude Opus 5.5.
+
+## ניקוי מונים של יומן הפעולות (TTL)
+
+מוני איחוד הצפיות והתקרה לכל משתמש נשמרים ב-`orgs/{orgId}/auditThrottle` עם שדה `expireAt`. פקודה חד-פעמית שמפעילה מחיקה אוטומטית שלהם (היומן עצמו לא נמחק):
+
+```bash
+gcloud firestore fields ttls update expireAt --collection-group=auditThrottle --enable-ttl --project=lawtics-studio
+```
+
+## מגבלה ידועה ביומן
+
+צפייה והורדה נרשמות כשהן נעשות דרך האפליקציה (הלקוח רושם ביומן לפני ההורדה, ולא מוריד אם הרישום נכשל). משתמש עם גישה לתיק שקורא ל-Storage ישירות, בלי האפליקציה, לא נרשם. לתיעוד בלתי תלוי אפשר להפעיל ב-Google Cloud את Data Access audit logs של Cloud Storage (IAM & Admin > Audit Logs > Google Cloud Storage > Data Read).

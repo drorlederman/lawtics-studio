@@ -8,6 +8,7 @@ import { AppShell } from '@/components/AppShell';
 import { CaseDetails, DeadlineBadge } from '@/components/case/CaseDetails';
 import { Documents } from '@/components/case/Documents';
 import { Editing } from '@/components/case/Editing';
+import { recordAccess } from '@/lib/audit';
 import { Sharing } from '@/components/case/Sharing';
 import { Timeline } from '@/components/case/Timeline';
 import { Drafting } from '@/components/case/Drafting';
@@ -39,6 +40,11 @@ function CaseView() {
         setC(null);
       });
   }, [id, user, currentOrg]);
+
+  // צפייה בתיק נרשמת ביומן (השרת מאחד צפיות חוזרות)
+  useEffect(() => {
+    if (c?.id) void recordAccess(c.orgId, c.id, 'case.viewed').catch(() => undefined);
+  }, [c?.orgId, c?.id]);
 
   // שם הלקוח גלוי רק לשותפים ומנהלים (כללי האבטחה); לאחרים פשוט לא מוצג
   useEffect(() => {

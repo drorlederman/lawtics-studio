@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@/lib/auth';
+import { recordAccess } from '@/lib/audit';
 import { docTypesFor, watchDocuments, type CaseDocument } from '@/lib/documents';
 import {
   DRAFT_ERRORS,
@@ -229,7 +230,13 @@ export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () =
               <div className="doc-actions">
                 {d.status === 'ready' && (
                   <>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setOpen(open === d.id ? null : d.id)}>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        if (open !== d.id) void recordAccess(c.orgId, c.id, 'draft.viewed', d.id).catch(() => undefined);
+                        setOpen(open === d.id ? null : d.id);
+                      }}
+                    >
                       {open === d.id ? 'הסתרה' : 'תצוגה'}
                     </button>
                     <button className="btn btn-sm" onClick={() => void downloadDraft(d).catch((e) => setError(errorMessage(e)))}>

@@ -55,7 +55,8 @@ export const requestDraft = onCall(
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
 
     const ref = db.collection(`${casePath}/drafts`).doc();
-    await ref.set({
+    const batch = db.batch();
+    batch.set(ref, {
       createdBy: user.uid,
       docType: input.docType,
       track,
@@ -66,6 +67,14 @@ export const requestDraft = onCall(
       status: 'queued',
       createdAt: FieldValue.serverTimestamp(),
     });
+    batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
+      action: 'draft.requested',
+      actorUid: user.uid,
+      caseId: input.caseId,
+      details: { targetId: ref.id },
+      at: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
     return { draftId: ref.id };
   },
 );

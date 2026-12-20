@@ -218,6 +218,25 @@ console.log('ניסוח');
   const docXml = await zip.file('word/document.xml').async('string');
   assert.ok(docXml.includes('<w:ins ') && docXml.includes('<w:commentReference'));
   console.log('  ✓ עריכה עם סימון שינויים והערה בשוליים');
+  await call('recordAccess', { orgId, caseId, action: 'edit.downloaded', targetId: editId }, adminToken);
+  await call('recordAccess', { orgId, caseId, action: 'case.viewed' }, adminToken);
+  await call('recordAccess', { orgId, caseId, action: 'case.viewed' }, adminToken);
+  await rejects(
+    call('recordAccess', { orgId, caseId, action: 'document.downloaded', targetId: 'nope' }, adminToken),
+    'NOT_FOUND',
+    'אי אפשר לרשום הורדה של מסמך שלא קיים',
+  );
+  await rejects(call('recordAccess', { orgId, caseId, action: 'org.created' }, adminToken), 'INVALID_ARGUMENT', 'הלקוח לא רושם פעולות הרשאה');
+  await rejects(
+    call('recordAccess', { orgId, caseId, action: 'case.viewed', targetId: 'random1' }, adminToken),
+    'INVALID_ARGUMENT',
+    'צפייה בתיק לא מקבלת מזהה שרירותי',
+  );
+  await rejects(
+    call('recordAccess', { orgId, caseId: 'otherCase', action: 'case.viewed' }, adminToken),
+    'PERMISSION_DENIED',
+    'אין רישום בתיק בלי גישה אליו',
+  );
   await eref.delete();
   let still = true;
   for (let i = 0; i < 30 && still; i++) {
@@ -281,15 +300,11 @@ console.log('  ✓ משתמש מושעה מאבד גישה מיד');
 const audit = await fetch(`${FS}/orgs/${orgId}/audit`, { headers: { authorization: `Bearer ${adminToken}` } }).then((r) =>
   r.json(),
 );
-const actions = audit.documents.map((d) => d.fields.action.stringValue).sort();
-assert.deepEqual(actions, [
-  'case.created',
-  'case.shared',
-  'member.invited',
-  'member.joined',
-  'member.suspended',
-  'org.created',
-]);
+const actions = audit.documents.map((d) => d.fields.action.stringValue);
+for (const a of ['case.created', 'case.shared', 'member.invited', 'member.joined', 'member.suspended', 'org.created', 'draft.requested', 'edit.requested', 'edit.downloaded']) {
+  assert.ok(actions.includes(a), `missing ${a}`);
+}
+assert.equal(actions.filter((a) => a === 'case.viewed').length, 1, 'צפיות חוזרות מאוחדות');
 console.log('  ✓ יומן הפעולות תיעד את כל הפעולות');
 
 console.log('\nכל הבדיקות עברו');

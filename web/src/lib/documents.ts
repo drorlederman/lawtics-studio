@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { deleteObject, getBlob, ref, uploadBytesResumable } from 'firebase/storage';
 import { call, firebase } from './firebase';
+import { caseOfPath, recordAccess } from './audit';
 import type { Track } from './types';
 
 export type DocStatus = 'uploaded' | 'processing' | 'ready' | 'failed';
@@ -227,6 +228,8 @@ export async function deleteDocument(orgId: string, caseId: string, d: CaseDocum
 
 /** הורדה דרך ה-SDK (עם בדיקת הרשאות), בלי ליצור קישור ציבורי עם טוקן */
 export async function downloadDocument(d: CaseDocument) {
+  const { orgId, caseId } = caseOfPath(d.storagePath);
+  await recordAccess(orgId, caseId, 'document.downloaded', d.id);
   const blob = await getBlob(ref(firebase().storage, d.storagePath));
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

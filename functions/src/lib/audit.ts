@@ -12,7 +12,16 @@ export type AuditAction =
   | 'case.created'
   | 'case.shared'
   | 'case.unshared'
-  | 'library.contributed';
+  | 'library.contributed'
+  | 'case.viewed'
+  | 'case.searched'
+  | 'document.uploaded'
+  | 'document.downloaded'
+  | 'draft.requested'
+  | 'draft.viewed'
+  | 'draft.downloaded'
+  | 'edit.requested'
+  | 'edit.downloaded';
 
 export interface AuditEvent {
   action: AuditAction;

@@ -3,6 +3,7 @@
 import { collection, deleteDoc, deleteField, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, type Timestamp } from 'firebase/firestore';
 import { getBlob, ref } from 'firebase/storage';
 import { call, firebase } from './firebase';
+import { caseOfPath, recordAccess } from './audit';
 
 export interface DraftParty {
   label: string;
@@ -71,6 +72,8 @@ export async function deleteDraft(orgId: string, caseId: string, id: string) {
 
 export async function downloadDraft(d: DraftDoc) {
   if (!d.docxPath) return;
+  const { orgId, caseId } = caseOfPath(d.docxPath);
+  await recordAccess(orgId, caseId, 'draft.downloaded', d.id);
   const blob = await getBlob(ref(firebase().storage, d.docxPath));
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

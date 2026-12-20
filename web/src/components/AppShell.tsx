@@ -19,6 +19,7 @@ const icons = {
       <path d="M5 20c1-4 4-6 7-6s6 2 7 6" />
     </>
   ),
+  audit: <path d="M6 3h9l3 3v15H6z M9 9h6 M9 13h6 M9 17h4" />,
   org: <path d="M4 20V8l8-4 8 4v12 M9 20v-6h6v6" />,
   clients: (
     <>
@@ -69,6 +70,7 @@ function Shell({ children }: { children: ReactNode }) {
     { href: '/library', label: 'ספריית דוגמאות', icon: 'library' },
     { href: '/style', label: 'סגנון הכתיבה שלי', icon: 'style' },
     { href: '/admin/members', label: 'משתמשים והרשאות', icon: 'users', show: currentOrg?.role === 'admin' },
+    { href: '/admin/audit', label: 'יומן פעולות', icon: 'audit', show: currentOrg?.role === 'admin' },
     { href: '/admin/orgs', label: 'ארגונים (מנהל מערכת)', icon: 'org', show: platformAdmin },
   ];
 
