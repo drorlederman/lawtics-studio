@@ -396,9 +396,16 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                   </>
                 )}
                 {d.status === 'ready' && d.classificationError && (
-                  <p className="muted small" title={d.classificationError}>
-                    הטקסט נקרא ואפשר להשתמש במסמך, אבל הסיווג האוטומטי נכשל. אפשר לסווג ידנית.
-                  </p>
+                  <div className="muted small">
+                    <p style={{ margin: 0 }}>
+                      הטקסט של המסמך נקרא ואפשר להשתמש בו לניסוח ולחיפוש. מה שלא הצליח הוא הזיהוי האוטומטי של סוג
+                      המסמך, הכותרת, התאריך, הצדדים והתקציר. אפשר למלא אותם ידנית בכפתור &quot;סיווג&quot;.
+                    </p>
+                    <details>
+                      <summary>פרטים טכניים</summary>
+                      <code dir="ltr">{d.classificationError}</code>
+                    </details>
+                  </div>
                 )}
                 {d.status === 'ready' && d.extraction?.note?.startsWith('missing-pages:') && (
                   <p className="muted small">
