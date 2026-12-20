@@ -385,7 +385,20 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                 </div>
                 {d.summary && <p className="doc-summary">{d.summary}</p>}
                 {d.status === 'failed' && (
-                  <p className="error-text">{PROCESSING_ERRORS[d.processingError ?? ''] ?? PROCESSING_ERRORS['processing-failed']}</p>
+                  <>
+                    <p className="error-text">{PROCESSING_ERRORS[d.processingError ?? ''] ?? PROCESSING_ERRORS['processing-failed']}</p>
+                    {d.processingErrorDetail && (
+                      <details className="muted small">
+                        <summary>פרטים טכניים</summary>
+                        <code dir="ltr">{d.processingErrorDetail}</code>
+                      </details>
+                    )}
+                  </>
+                )}
+                {d.status === 'ready' && d.classificationError && (
+                  <p className="muted small" title={d.classificationError}>
+                    הטקסט נקרא ואפשר להשתמש במסמך, אבל הסיווג האוטומטי נכשל. אפשר לסווג ידנית.
+                  </p>
                 )}
                 {d.status === 'ready' && d.extraction?.note?.startsWith('missing-pages:') && (
                   <p className="muted small">

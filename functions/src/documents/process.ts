@@ -10,6 +10,7 @@ import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import type { Classification } from './classify';
 import { claim, extract, runClassify } from './pipeline';
 import { ExtractError } from './extract';
+import { errorDetail } from '../lib/models';
 import { mergeClassification, type DocFields } from './merge';
 
 import { PROCESS_OPTS } from './pipeline';
@@ -48,11 +49,18 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
       await bucket.file(textPath).save(ex.text, { contentType: 'text/plain; charset=utf-8', resumable: false });
       update.textPath = textPath;
 
-      const c = await runClassify(ex.text, doc.name, track);
-      // קוראים שוב: ייתכן שהמשתמש תיקן סיווג בזמן העיבוד
-      const fresh = ((await docRef.get()).data() ?? doc) as DocFields;
-      Object.assign(update, mergeClassification(fresh, c));
-      await replaceTimeline(caseRef, docId, c.events);
+      // סיווג שנכשל לא מפיל את המסמך: הטקסט כבר נשמר ואפשר להשתמש בו לניסוח ולחיפוש
+      try {
+        const c = await runClassify(ex.text, doc.name, track);
+        // קוראים שוב: ייתכן שהמשתמש תיקן סיווג בזמן העיבוד
+        const fresh = ((await docRef.get()).data() ?? doc) as DocFields;
+        Object.assign(update, mergeClassification(fresh, c));
+        await replaceTimeline(caseRef, docId, c.events);
+        update.classificationError = FieldValue.delete();
+      } catch (err) {
+        logger.error('classification failed', { orgId, caseId, docId, err: String(err) });
+        update.classificationError = errorDetail(err);
+      }
     }
     await docRef.update(update);
   } catch (err) {
@@ -68,7 +76,7 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
             ? 'service-busy'
             : 'processing-failed';
     await docRef
-      .update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() })
+      .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
       .catch(() => undefined); // המסמך נמחק בזמן העיבוד
   }
 }

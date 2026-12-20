@@ -1,0 +1,32 @@
+import { logger } from 'firebase-functions/v2';
+import { CLASSIFY_MODEL, DRAFT_MODEL } from '../config';
+
+/** שגיאות שמעידות שהמודל עצמו לא זמין בפרויקט או באזור (ולא תקלה רגעית) */
+function modelUnavailable(err: unknown): boolean {
+  const status = (err as { status?: number }).status;
+  const msg = String(err);
+  return status === 404 || status === 403 || /not found|not.*available|publisher model|permission/i.test(msg);
+}
+
+/**
+ * מריץ קריאה עם המודל המהיר (CLASSIFY_MODEL), ואם הוא לא זמין ב-Vertex (למשל לא הופעל ב-Model Garden
+ * או לא קיים באזור), חוזר על הקריאה עם מודל הניסוח, שכבר מופעל.
+ */
+export async function withFastModel<T>(fn: (model: string) => Promise<T>): Promise<T> {
+  const fast = CLASSIFY_MODEL.value();
+  try {
+    return await fn(fast);
+  } catch (err) {
+    const fallback = DRAFT_MODEL.value();
+    if (!modelUnavailable(err) || fallback === fast) throw err;
+    logger.warn('fast model unavailable, falling back', { fast, fallback, err: String(err).slice(0, 300) });
+    return fn(fallback);
+  }
+}
+
+/** תיאור קצר של שגיאה לשמירה על המסמך, בלי תוכן מסמכים */
+export function errorDetail(err: unknown): string {
+  const e = err as { status?: number; code?: number | string; name?: string };
+  const head = [e.name, e.status ?? e.code].filter(Boolean).join(' ');
+  return `${head ? `${head}: ` : ''}${String((err as Error)?.message ?? err)}`.replace(/\s+/g, ' ').slice(0, 300);
+}

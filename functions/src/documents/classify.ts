@@ -1,7 +1,8 @@
 import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
-import { CLASSIFY_MODEL, VERTEX_REGION } from '../config';
+import { VERTEX_REGION } from '../config';
+import { withFastModel } from '../lib/models';
 
 /** כמה טקסט שולחים לסיווג. מספיק לזיהוי סוג, צדדים ותאריכים. */
 export const MAX_CLASSIFY_CHARS = 60_000;
@@ -60,8 +61,8 @@ export async function classify(
   input: { text: string; fileName: string; allowedTypes: string[] },
 ): Promise<Classification> {
   const text = input.text.slice(0, MAX_CLASSIFY_CHARS);
-  const res = await anthropic(projectId).messages.parse({
-    model: CLASSIFY_MODEL.value(),
+  const res = await withFastModel((model) => anthropic(projectId).messages.parse({
+    model,
     max_tokens: 4000,
     system: SYSTEM,
     output_config: { effort: 'low', format: zodOutputFormat(classificationSchema) },
@@ -71,7 +72,7 @@ export async function classify(
         content: `סוגי מסמכים מותרים: ${input.allowedTypes.join(', ')}\nשם הקובץ: ${input.fileName}\n\n<document>\n${text}\n</document>`,
       },
     ],
-  });
+  }));
   if (res.stop_reason === 'refusal') throw new Error('classification-refused');
   if (!res.parsed_output) throw new Error(`classification-empty (${res.stop_reason})`);
   return normalize(res.parsed_output, input.allowedTypes);
