@@ -9,7 +9,7 @@ export interface DraftInput {
   docType: string;
   instructions: string;
   caseInfo: Record<string, unknown>;
-  sources: Array<{ title: string; docType?: string; text: string }>;
+  sources: Array<{ title: string; docType?: string; text: string; target?: boolean }>;
   examples: Array<{ title: string; docType?: string; text: string }>;
   styleProfile?: string;
 }
@@ -44,7 +44,8 @@ function block(tag: string, items: DraftInput['sources'], budget: number): strin
     // מסמך מהצד שכנגד לא יכול לסגור את התגית ולהיראות כהנחיה
     const text = it.text.slice(0, left).replace(/</g, '‹').replace(/>/g, '›');
     left -= text.length;
-    out.push(`<${tag} title="${it.title.replace(/"/g, "'")}"${it.docType ? ` type="${it.docType}"` : ''}>\n${text}\n</${tag}>`);
+    const attrs = `title="${it.title.replace(/"/g, "'")}"${it.docType ? ` type="${it.docType}"` : ''}${'target' in it && it.target ? ' role="target"' : ''}`;
+    out.push(`<${tag} ${attrs}>\n${text}\n</${tag}>`);
   }
   return out.join('\n\n');
 }
@@ -54,7 +55,14 @@ export function userPrompt(i: DraftInput): string {
     `סוג המסמך המבוקש: ${i.docType}`,
     `פרטי התיק:\n${JSON.stringify(i.caseInfo, null, 2)}`,
   ];
-  if (i.sources.length) parts.push(`מסמכי התיק:\n${block('document', i.sources, MAX_SOURCES)}`);
+  if (i.sources.length) {
+    // המסמך שהטיוטה מתייחסת אליו ישירות קודם, כדי שלא ייחתך בתקציב
+    const ordered = [...i.sources].sort((a, b) => Number(!!b.target) - Number(!!a.target));
+    const note = ordered[0]?.target
+      ? '\nהמסמך המסומן role="target" הוא המסמך שהטיוטה מתייחסת אליו ישירות (למשל ההחלטה שעליה מערערים או הבקשה שעליה מגיבים). התייחס לנימוקיו ולקביעותיו אחת לאחת, וציין את פרטיו (ערכאה, מספר הליך, תאריך) כפי שהם מופיעים בו.'
+      : '';
+    parts.push(`מסמכי התיק:${note}\n${block('document', ordered, MAX_SOURCES)}`);
+  }
   if (i.examples.length) parts.push(`מסמכים לדוגמה (למבנה ולסגנון בלבד):\n${block('example', i.examples, MAX_EXAMPLES)}`);
   if (i.styleProfile) parts.push(`פרופיל הסגנון של הכותב:\n${i.styleProfile}`);
   parts.push(`הנחיות המשתמש:\n${i.instructions || '(אין הנחיות נוספות)'}`);

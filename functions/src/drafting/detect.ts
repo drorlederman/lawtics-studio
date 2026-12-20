@@ -1,10 +1,11 @@
 import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
 import { z as z4 } from 'zod/v4';
 import { z } from 'zod';
 import { CLASSIFY_MODEL, ENFORCE_APP_CHECK, REGION, VERTEX_REGION, isEmulator } from '../config';
-import { docTypesFor } from '../documents/doctypes';
+import { DOC_TYPES, docTypesFor } from '../documents/doctypes';
 import { db } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { requireQuota } from '../lib/quota';
@@ -33,10 +34,11 @@ const SYSTEM = `אתה עוזר משפטי במערכת ישראלית לניס�
 
 let client: AnthropicVertex | null = null;
 
-/** זיהוי פשוט לפי מילים, באמולטור בלבד */
-function emulatorDetect(text: string, allowed: string[]): Detection {
-  const hit = [...allowed].sort((a, b) => b.length - a.length).find((t) => t !== 'אחר' && text.includes(t));
-  return { docType: hit ?? 'בקשה', category: hit ?? 'אחר', confident: !!hit };
+/** זיהוי פשוט לפי מילים: באמולטור, וגיבוי כשהמודל לא זמין */
+export function keywordDetect(text: string, allowed: string[]): Detection {
+  const all = [...new Set([...Object.values(DOC_TYPES).flat(), ...allowed, 'ערעור', 'עתירה'])].filter((t) => t !== 'אחר');
+  const hit = all.sort((a, b) => b.length - a.length).find((t) => text.includes(t));
+  return { docType: hit ?? '', category: hit && allowed.includes(hit) ? hit : 'אחר', confident: false };
 }
 
 export function normalizeDetection(d: Detection, allowed: string[]): Detection {
@@ -50,22 +52,30 @@ export function normalizeDetection(d: Detection, allowed: string[]): Detection {
 
 export async function detectDocType(text: string, track: Track): Promise<Detection> {
   const allowed = docTypesFor(track);
-  if (isEmulator()) return emulatorDetect(text, allowed);
-  if (!client) client = new AnthropicVertex({ projectId: projectId(), region: VERTEX_REGION.value() });
-  const res = await client.messages.parse({
-    model: CLASSIFY_MODEL.value(),
-    max_tokens: 1000,
-    system: SYSTEM,
-    output_config: { effort: 'low', format: zodOutputFormat(detectionSchema) },
-    messages: [
-      {
-        role: 'user',
-        content: `קטגוריות: ${allowed.join(', ')}\n\n<request>\n${text.slice(0, 5000).replace(/<\/?request>/g, '')}\n</request>`,
-      },
-    ],
-  });
-  if (res.stop_reason === 'refusal' || !res.parsed_output) return { docType: '', category: 'אחר', confident: false };
-  return normalizeDetection(res.parsed_output, allowed);
+  if (isEmulator()) return keywordDetect(text, allowed);
+  try {
+    if (!client) client = new AnthropicVertex({ projectId: projectId(), region: VERTEX_REGION.value() });
+    const res = await client.messages.parse({
+      model: CLASSIFY_MODEL.value(),
+      max_tokens: 1000,
+      system: SYSTEM,
+      output_config: { effort: 'low', format: zodOutputFormat(detectionSchema) },
+      messages: [
+        {
+          role: 'user',
+          content: `קטגוריות: ${allowed.join(', ')}\n\n<request>\n${text.slice(0, 5000).replace(/<\/?request>/g, '')}\n</request>`,
+        },
+      ],
+    });
+    if (res.parsed_output) {
+      const d = normalizeDetection(res.parsed_output, allowed);
+      if (d.docType) return d;
+    }
+    logger.warn('doc type detection returned nothing', { stop: res.stop_reason });
+  } catch (err) {
+    logger.error('doc type detection failed', { err: String(err) });
+  }
+  return keywordDetect(text, allowed);
 }
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);

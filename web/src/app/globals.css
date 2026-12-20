@@ -571,3 +571,7 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
 .danger-zone { border-color: #e3c4c4; }
+.detected-type { min-height: 44px; display: flex; align-items: center; padding: 0 14px; border: 1px dashed var(--input-line); border-radius: 10px; background: #faf9f6; font-weight: 600; color: var(--primary); }
+.detected-type.empty { font-weight: 400; color: var(--muted); }
+.source-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+.target-pick { color: var(--muted); }

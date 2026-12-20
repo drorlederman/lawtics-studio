@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@/lib/auth';
 import { recordAccess } from '@/lib/audit';
-import { docTypesFor, watchDocuments, type CaseDocument } from '@/lib/documents';
+import { ACCEPT, uploadDocument, watchDocuments, type CaseDocument } from '@/lib/documents';
 import {
   DRAFT_ERRORS,
   DRAFT_STATUS,
@@ -77,13 +77,16 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   const [category, setCategory] = useState('');
   const [manual, setManual] = useState(false);
   const [detecting, setDetecting] = useState(false);
-  const [detected, setDetected] = useState<'' | 'sure' | 'unsure'>('');
+  const [detected, setDetected] = useState<'' | 'sure' | 'unsure' | 'error'>('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const seq = useRef(0);
   const [sources, setSources] = useState<string[]>([]);
   const [examples, setExamples] = useState<ExampleRef[]>([]);
   const [instructions, setInstructions] = useState('');
   const [useStyle, setUseStyle] = useState(true);
+  const [targetId, setTargetId] = useState('');
+  const [uploading, setUploading] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -97,28 +100,55 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     listGlobal().then(setGlobal).catch(() => undefined);
   }, []);
 
-  const readyDocs = docs.filter((d) => d.status === 'ready' && d.extraction?.method !== 'none');
+  // מסמכים שאפשר להתבסס עליהם: מוכנים עם טקסט, ומסמכים שצורפו מהטופס הזה ועדיין בעיבוד
+  const usable = (d: CaseDocument) => d.status === 'ready' && d.extraction?.method !== 'none';
+  const listed = docs.filter((d) => usable(d) || sources.includes(d.id));
+  const pending = docs.filter((d) => sources.includes(d.id) && !usable(d));
+  const pendingFailed = pending.some((d) => d.status === 'failed' || (d.status === 'ready' && d.extraction?.method === 'none'));
+
+  async function attach(files: FileList | null) {
+    if (!files?.length || !user) return;
+    setError('');
+    for (const f of Array.from(files).slice(0, 5)) {
+      setUploading(f.name);
+      try {
+        const id = await uploadDocument(c.orgId, c.id, user.uid, f, () => undefined);
+        // המסמך נשמר בתיק ומסומן אוטומטית כבסיס לטיוטה
+        setSources((s) => (s.includes(id) || s.length >= 30 ? s : [...s, id]));
+        setTargetId((t) => t || id);
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    }
+    setUploading('');
+  }
   useEffect(() => () => clearTimeout(timer.current), []);
 
   function detect(text: string, force = false) {
     clearTimeout(timer.current);
-    if ((manual && !force) || text.trim().length < 15) return;
+    if (manual && !force) return;
+    if (text.trim().length < 15) {
+      seq.current++;
+      setDocType('');
+      setCategory('');
+      setDetected('');
+      return;
+    }
     timer.current = setTimeout(() => {
       const mine = ++seq.current;
       setDetecting(true);
       suggestDocType({ orgId: c.orgId, caseId: c.id, text: text.trim() })
         .then((r) => {
-          if (mine !== seq.current || !r.docType) return;
+          if (mine !== seq.current) return;
           setDocType(r.docType);
           setCategory(r.category);
           setDetected(r.confident ? 'sure' : 'unsure');
         })
-        .catch(() => undefined)
+        .catch(() => mine === seq.current && setDetected('error'))
         .finally(() => mine === seq.current && setDetecting(false));
     }, force ? 0 : 1200);
   }
 
-  const types = docTypesFor(c.track).filter((t) => t !== 'אחר');
   const exampleOptions = useMemo(() => {
     const match = (type?: string) => !!type && (type === docType || type === category);
     const ok = (t: string, type?: string) => t === c.track || match(type);
@@ -137,7 +167,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await requestDraft({ orgId: c.orgId, caseId: c.id, docType: docType.trim(), sourceDocIds: sources, examples, instructions: instructions.trim(), useStyle });
+      await requestDraft({ orgId: c.orgId, caseId: c.id, docType: docType.trim(), sourceDocIds: sources, ...(targetId && sources.includes(targetId) ? { targetDocId: targetId } : {}), examples, instructions: instructions.trim(), useStyle });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -161,64 +191,113 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
           placeholder="למשל: הודעת ערר על החלטת השחרור מיום ... להדגיש את המסוכנות ואת הפגיעה בעדים"
         />
       </label>
-      <label className="field">
+      <div className="field">
         <span>סוג המסמך</span>
-        <input
-          list="doc-types"
-          value={docType}
-          onChange={(e) => {
-            setDocType(e.target.value);
-            setCategory('');
-            setManual(true);
-            setDetected('');
-          }}
-          maxLength={100}
-          placeholder={detecting ? 'מזהה מהתיאור…' : 'יזוהה אוטומטית מהתיאור'}
-        />
-        <datalist id="doc-types">
-          {types.map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
-        <span className="muted small" aria-live="polite">
-          {detecting
-            ? 'מזהה את סוג המסמך…'
-            : detected === 'sure'
-              ? 'זוהה אוטומטית מהתיאור. אפשר לשנות.'
-              : detected === 'unsure'
-                ? 'הזיהוי לא ודאי. כדאי לפרט בתיאור או לבחור סוג.'
-                : manual
-                  ? ''
-                  : 'אם לא ייבחר סוג, הוא יזוהה מהתיאור בזמן הניסוח.'}
-          {manual && instructions.trim().length >= 15 && (
+        {manual ? (
+          <input
+            aria-label="סוג המסמך"
+            value={docType}
+            onChange={(e) => {
+              setDocType(e.target.value);
+              setCategory('');
+            }}
+            maxLength={100}
+            autoFocus
+          />
+        ) : (
+          <div className={`detected-type ${docType ? '' : 'empty'}`} aria-live="polite">
+            {detecting
+              ? 'מזהה מהתיאור…'
+              : docType ||
+                (detected === 'error'
+                  ? 'לא הצלחתי לזהות כרגע. הסוג ייקבע בזמן הניסוח.'
+                  : instructions.trim().length >= 15
+                    ? 'לא זוהה. פרטו בתיאור איזה מסמך צריך.'
+                    : 'ייקבע אוטומטית לפי התיאור')}
+          </div>
+        )}
+        <span className="muted small">
+          {manual ? (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setManual(false);
+                detect(instructions, true);
+              }}
+            >
+              חזרה לזיהוי אוטומטי
+            </button>
+          ) : (
             <>
-              {' '}
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => {
-                  setManual(false);
-                  detect(instructions, true);
-                }}
-              >
-                זיהוי מהתיאור
+              {detected === 'unsure' && docType && 'הזיהוי לא ודאי. '}
+              <button type="button" className="link-btn" onClick={() => setManual(true)}>
+                תיקון ידני
               </button>
             </>
           )}
         </span>
-      </label>
+      </div>
       <fieldset className="field">
-        <legend>מסמכי התיק שהטיוטה תתבסס עליהם</legend>
-        {readyDocs.length === 0 && <p className="muted small">אין עדיין מסמכים מעובדים בתיק.</p>}
+        <legend>מסמכים שהטיוטה תתבסס עליהם</legend>
+        {listed.length === 0 && !uploading && <p className="muted small">אין עדיין מסמכים מעובדים בתיק. אפשר לצרף מסמך כאן.</p>}
         <div className="check-list">
-          {readyDocs.map((d) => (
-            <label key={d.id} className="check">
-              <input type="checkbox" checked={sources.includes(d.id)} onChange={() => setSources((s) => toggle(s, d.id, (a, b) => a === b, 30))} />
-              <span>{d.title || d.name}</span>
-              {d.docType && <span className="muted small"> · {d.docType}</span>}
-            </label>
-          ))}
+          {listed.map((d) => {
+            const on = sources.includes(d.id);
+            return (
+              <div key={d.id} className="source-row">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => {
+                      setSources((s) => toggle(s, d.id, (a, b) => a === b, 30));
+                      if (on && targetId === d.id) setTargetId('');
+                    }}
+                  />
+                  <span>{d.title || d.name}</span>
+                  {d.docType && <span className="muted small"> · {d.docType}</span>}
+                  {!usable(d) && (
+                    <span className={d.status === 'failed' ? 'error-text' : 'muted small'}>
+                      {' '}
+                      · {d.status === 'failed' || d.status === 'ready' ? 'לא ניתן לקרוא את המסמך' : 'בעיבוד…'}
+                    </span>
+                  )}
+                </label>
+                {on && (
+                  <label className="check target-pick">
+                    <input type="radio" name="target-doc" checked={targetId === d.id} onChange={() => setTargetId(d.id)} />
+                    <span className="small">המסמך שעליו מערערים / מגיבים</span>
+                  </label>
+                )}
+              </div>
+            );
+          })}
         </div>
+        <div className="row">
+          <button type="button" className="btn btn-secondary btn-sm" disabled={!!uploading} onClick={() => fileInput.current?.click()}>
+            {uploading ? `מעלה את ${uploading}…` : 'צירוף מסמך'}
+          </button>
+          {targetId && (
+            <button type="button" className="link-btn small" onClick={() => setTargetId('')}>
+              ביטול סימון המסמך המרכזי
+            </button>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept={ACCEPT}
+            multiple
+            hidden
+            onChange={(e) => {
+              void attach(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          מסמך שמצורף כאן נשמר גם בתיק, בלשונית המסמכים.
+        </p>
       </fieldset>
       <fieldset className="field">
         <legend>דוגמאות (עד 5)</legend>
@@ -243,13 +322,20 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button className="btn" disabled={busy || (!docType.trim() && instructions.trim().length < 10)}>
+        <button className="btn" disabled={busy || !!uploading || pending.length > 0 || (!docType.trim() && instructions.trim().length < 10)}>
           {busy ? 'שולח…' : 'ניסוח טיוטה'}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onDone}>
           ביטול
         </button>
       </div>
+      {pending.length > 0 && (
+        <p className={pendingFailed ? 'error-text' : 'muted small'} role="status">
+          {pendingFailed
+            ? 'אחד המסמכים שצורפו לא נקרא. בטלו את הסימון שלו או נסו "עיבוד חוזר" בלשונית המסמכים.'
+            : 'ממתין לסיום קריאת המסמכים שצורפו (בדרך כלל פחות מדקה)…'}
+        </p>
+      )}
       <p className="muted small">הניסוח לוקח בדרך כלל דקה עד חמש דקות. אפשר לסגור את הדף בינתיים.</p>
     </form>
   );
