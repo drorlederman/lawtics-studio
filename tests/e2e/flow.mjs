@@ -213,6 +213,7 @@ console.log('ניסוח');
   assert.ok(sug.docType);
   await rejects(call('suggestDocType', { orgId, caseId: 'nope', text }, adminToken), 'PERMISSION_DENIED', 'זיהוי סוג רק למי שיש לו גישה לתיק');
   await rejects(call('requestDraft', { orgId, caseId, instructions: 'קצר' }, adminToken), 'INVALID_ARGUMENT', 'בלי סוג ובלי תיאור אין ניסוח');
+  await rejects(call('requestDraft', { orgId, caseId, instructions: text, targetDocId: 'x1' }, adminToken), 'INVALID_ARGUMENT', 'המסמך המרכזי חייב להיות ממסמכי המקור');
   const auto = await call('requestDraft', { orgId, caseId, instructions: text }, adminToken);
   const autoRef = getFirestore().doc(`orgs/${orgId}/cases/${caseId}/drafts/${auto.draftId}`);
   let a = {};

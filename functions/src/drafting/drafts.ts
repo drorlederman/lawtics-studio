@@ -24,6 +24,7 @@ interface DraftRequest {
   docType: string;
   track: Track;
   sourceDocIds: string[];
+  targetDocId?: string;
   examples: Array<z.infer<typeof exampleRef>>;
   instructions: string;
   useStyle?: boolean;
@@ -41,6 +42,8 @@ export const requestDraft = onCall(
         // ריק = זיהוי אוטומטי מתוך ההנחיות בזמן הניסוח
         docType: z.string().trim().max(100).default(''),
         sourceDocIds: z.array(id).max(30).default([]),
+        // המסמך שהטיוטה מתייחסת אליו ישירות (למשל ההחלטה שעליה מערערים); חייב להיות אחד ממסמכי המקור
+        targetDocId: id.optional(),
         examples: z.array(exampleRef).max(5).default([]),
         instructions: z.string().trim().max(5000).default(''),
         useStyle: z.boolean().default(true),
@@ -55,6 +58,9 @@ export const requestDraft = onCall(
     ]);
     if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
+    if (input.targetDocId && !input.sourceDocIds.includes(input.targetDocId)) {
+      throw new HttpsError('invalid-argument', 'המסמך המרכזי חייב להיות אחד ממסמכי המקור');
+    }
     if (!input.docType && input.instructions.length < 10) {
       throw new HttpsError('invalid-argument', 'כתבו בהנחיות איזה מסמך צריך, או בחרו סוג מסמך');
     }
@@ -68,6 +74,7 @@ export const requestDraft = onCall(
       docType: input.docType,
       track,
       sourceDocIds: [...new Set(input.sourceDocIds)],
+      ...(input.targetDocId ? { targetDocId: input.targetDocId } : {}),
       examples: input.examples,
       instructions: input.instructions,
       useStyle: input.useStyle,
@@ -142,7 +149,7 @@ export const onDraftRequested = onDocumentCreated(
         const d = await db.doc(`${casePath}/documents/${docId}`).get();
         if (!d.exists) continue;
         const text = await readText(`${casePath}/generated/text/${docId}.txt`);
-        if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text });
+        if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text, target: docId === req.targetDocId });
       }
 
       // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
