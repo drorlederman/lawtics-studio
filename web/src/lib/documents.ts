@@ -161,7 +161,7 @@ export async function uploadDocument(
   file: File,
   onProgress: (pct: number) => void,
   version?: { versionOf: string; version: number; inherit?: Partial<CaseDocument> },
-): Promise<void> {
+): Promise<string> {
   const contentType = contentTypeOf(file);
   if (!contentType) throw new Error(`סוג הקובץ ${file.name} אינו נתמך`);
   if (file.size >= MAX_BYTES) throw new Error(`הקובץ ${file.name} גדול מ-100MB`);
@@ -202,6 +202,7 @@ export async function uploadDocument(
         }
       : {}),
   });
+  return docRef.id;
 }
 
 export async function updateClassification(

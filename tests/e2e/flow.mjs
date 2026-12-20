@@ -161,6 +161,24 @@ await rejects(
   'אי אפשר להסיר את אחראי התיק האחרון',
 );
 
+console.log('ניסוח');
+{
+  const { draftId } = await call('requestDraft', { orgId, caseId, docType: 'ערר', instructions: 'בדיקה' }, adminToken);
+  const ref = getFirestore().doc(`orgs/${orgId}/cases/${caseId}/drafts/${draftId}`);
+  let d = {};
+  for (let i = 0; i < 40 && d.status !== 'ready' && d.status !== 'failed'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    d = (await ref.get()).data() ?? {};
+  }
+  assert.equal(d.status, 'ready', JSON.stringify(d));
+  const [exists] = await getStorage().bucket().file(d.docxPath).exists();
+  assert.ok(exists);
+  console.log('  ✓ טיוטה נוצרה וקובץ Word נשמר');
+  const law = await getFirestore().collection(`orgs/${orgId}/cases/${caseId}/caselaw`).get();
+  assert.equal(law.size, 1);
+  console.log('  ✓ ההפניות נשמרו בלשונית פסיקה');
+}
+
 console.log('ספריית דוגמאות');
 {
   // העלאה ישירה (כמו מהלקוח), ואז העיבוד בשרת

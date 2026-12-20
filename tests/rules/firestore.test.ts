@@ -12,6 +12,8 @@ import {
   where,
   setDoc,
   updateDoc,
+  serverTimestamp,
+  deleteField,
 } from 'firebase/firestore';
 import { CASE, ORG, as, createEnv, noMfa, seed, verified } from './setup';
 
@@ -204,11 +206,38 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertSucceeds(deleteDoc(doc(fs('partner'), `${casePath}/documents/d1`)));
   });
 
-  it('טיוטות: עורך יוצר בשמו, צופה רק קורא', async () => {
-    await assertSucceeds(addDoc(collection(fs('editor'), `${casePath}/drafts`), { createdBy: 'editor' }));
-    await assertFails(addDoc(collection(fs('editor'), `${casePath}/drafts`), { createdBy: 'partner' }));
+  it('טיוטות: נוצרות רק בשרת, חברי התיק קוראים', async () => {
+    await assertFails(addDoc(collection(fs('editor'), `${casePath}/drafts`), { createdBy: 'editor' }));
     await assertSucceeds(getDoc(doc(fs('viewer'), `${casePath}/drafts/dr1`)));
-    await assertFails(addDoc(collection(fs('viewer'), `${casePath}/drafts`), { createdBy: 'viewer' }));
+    await assertFails(updateDoc(doc(fs('editor'), `${casePath}/drafts/dr1`), { status: 'ready' }));
+    await assertFails(getDoc(doc(fs('outsider'), `${casePath}/drafts/dr1`)));
+  });
+
+  it('פסיקה בתיק: עורך מוסיף ומאמת, צופה רק קורא', async () => {
+    const col = collection(fs('editor'), `${casePath}/caselaw`);
+    const manual = { citation: 'ע"פ 1234/20 פלוני נ\' מדינת ישראל', kind: 'case', source: 'manual', createdBy: 'editor' };
+    await assertSucceeds(setDoc(doc(col, 'c1'), manual));
+    await assertFails(addDoc(col, { ...manual, source: 'draft' }));
+    await assertFails(addDoc(col, { ...manual, verified: true }));
+    await assertFails(addDoc(collection(fs('viewer'), `${casePath}/caselaw`), { ...manual, createdBy: 'viewer' }));
+    await assertSucceeds(getDoc(doc(fs('viewer'), `${casePath}/caselaw/c1`)));
+    await assertSucceeds(
+      updateDoc(doc(fs('editor'), `${casePath}/caselaw/c1`), { verified: true, verifiedBy: 'editor', verifiedAt: serverTimestamp(), docId: 'd1' }),
+    );
+    await assertFails(updateDoc(doc(fs('editor'), `${casePath}/caselaw/c1`), { docId: 'nope' }));
+    await assertFails(updateDoc(doc(fs('partner'), `${casePath}/caselaw/c1`), { verifiedBy: 'someone' }));
+    // ביטול אימות מוחק את המאמת; אי אפשר לסמן שוב בשם מישהו אחר
+    await assertFails(updateDoc(doc(fs('partner'), `${casePath}/caselaw/c1`), { verified: false }));
+    await assertSucceeds(
+      updateDoc(doc(fs('partner'), `${casePath}/caselaw/c1`), { verified: false, verifiedBy: deleteField(), verifiedAt: deleteField() }),
+    );
+    await assertFails(updateDoc(doc(fs('partner'), `${casePath}/caselaw/c1`), { verified: true, verifiedBy: 'editor', verifiedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(fs('editor'), `${casePath}/caselaw/c1`), { note: 'נבדק חלקית' }));
+    // הוספה ידנית: המוסיף או אחראי התיק מוחקים, עורך אחר לא
+    await assertFails(deleteDoc(doc(fs('viewer'), `${casePath}/caselaw/c1`)));
+    await assertFails(updateDoc(doc(fs('editor'), `${casePath}/caselaw/c1`), { citation: 'אחר' }));
+    await assertFails(updateDoc(doc(fs('viewer'), `${casePath}/caselaw/c1`), { verified: false }));
+    await assertFails(getDoc(doc(fs('outsider'), `${casePath}/caselaw/c1`)));
   });
 
   it('ציר הזמן נכתב רק מהשרת', async () => {

@@ -485,3 +485,35 @@ textarea.redacted { font-family: 'Frank Ruhl Libre', serif; font-size: 0.95rem; 
 .sub-pending-review { color: #1f3a5f; }
 .sub-approved { color: #1d6b3a; }
 .sub-rejected { color: #a12d2d; }
+
+/* ניסוח: תצוגת טיוטה כדף */
+.check-list { display: grid; gap: 6px; max-height: 240px; overflow: auto; padding: 4px 0; }
+.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+fieldset.field { border: 1px solid #e3dfd5; border-radius: 10px; padding: 10px 14px; }
+fieldset.field legend { padding: 0 6px; font-weight: 600; }
+.card.warn { border-color: #e6cf9c; background: #fdf8ec; }
+.card.warn ul { margin: 6px 0 0; padding-inline-start: 20px; }
+.paper {
+  background: #fff;
+  max-width: 794px;
+  margin: 0 auto;
+  padding: 72px 76px;
+  box-shadow: 0 4px 24px rgba(20, 35, 58, 0.12);
+  font-family: 'Frank Ruhl Libre', David, serif;
+  font-size: 1.02rem;
+  line-height: 1.8;
+  text-align: justify;
+}
+.paper p { margin: 0 0 10px; }
+.paper-line { margin: 0 !important; }
+.paper-party { margin: 10px 0; }
+.paper-versus { text-align: center; font-weight: 700; letter-spacing: 0.2em; }
+.paper-title { text-align: center; text-decoration: underline; font-size: 1.15rem; margin: 24px 0; }
+.paper h3 { font-size: 1.02rem; margin: 18px 0 8px; }
+.paper-num { display: flex; gap: 10px; }
+.paper-num > span { min-width: 24px; }
+.paper-sign { text-align: left; margin-top: 36px; }
+.doc-row.verified { border-inline-start: 3px solid #1d6b3a; }
+@media (max-width: 720px) {
+  .paper { padding: 28px 20px; }
+}
