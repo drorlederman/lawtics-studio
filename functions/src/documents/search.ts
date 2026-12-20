@@ -3,6 +3,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { z } from 'zod';
 import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
 import { db } from '../lib/firebase';
+import { writeAudit } from '../lib/audit';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { isActive } from '../lib/roles';
 import { normalize, searchText, terms } from './textsearch';
@@ -29,6 +30,8 @@ export const searchCase = onCall(
     // חומות סיניות: רק מי שיש לו הרשאה בתיק עצמו
     if (!isActive(member) || !access.exists) throw new HttpsError('permission-denied', 'אין הרשאה לתיק');
 
+    // נרשם בלי תוכן החיפוש עצמו, שעלול לכלול פרטים מהתיק
+    await writeAudit(input.orgId, { action: 'case.searched', actorUid: user.uid, caseId: input.caseId });
     const qTerms = terms(input.query);
     if (!qTerms.length) return { results: [] };
 

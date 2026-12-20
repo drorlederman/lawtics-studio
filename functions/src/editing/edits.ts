@@ -77,7 +77,8 @@ export const requestEdit = onCall(
 
     const author = input.author || String(req.auth?.token.name ?? '') || 'Lawtics';
     const ref = db.collection(`${casePath}/edits`).doc();
-    await ref.set({
+    const batch = db.batch();
+    batch.set(ref, {
       createdBy: user.uid,
       source: input.source,
       sourceName: String(src.name).slice(0, 300),
@@ -88,6 +89,14 @@ export const requestEdit = onCall(
       status: 'queued',
       createdAt: FieldValue.serverTimestamp(),
     });
+    batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
+      action: 'edit.requested',
+      actorUid: user.uid,
+      caseId: input.caseId,
+      details: { targetId: ref.id, source: input.source },
+      at: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
     return { editId: ref.id };
   },
 );

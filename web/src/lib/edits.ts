@@ -3,6 +3,7 @@
 import { collection, deleteDoc, doc, onSnapshot, orderBy, query, type Timestamp } from 'firebase/firestore';
 import { getBlob, ref } from 'firebase/storage';
 import { call, firebase } from './firebase';
+import { caseOfPath, recordAccess } from './audit';
 
 export type EditSource = { kind: 'document' | 'draft' | 'edit'; id: string };
 export type EditStatus = 'queued' | 'processing' | 'ready' | 'failed';
@@ -71,6 +72,8 @@ export async function deleteEdit(orgId: string, caseId: string, id: string) {
 
 export async function downloadEdit(e: EditDoc) {
   if (!e.outputPath) return;
+  const { orgId, caseId } = caseOfPath(e.outputPath);
+  await recordAccess(orgId, caseId, 'edit.downloaded', e.id);
   const blob = await getBlob(ref(firebase().storage, e.outputPath));
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

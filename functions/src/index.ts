@@ -22,3 +22,4 @@ export {
 export { requestDraft, onDraftRequested, onDraftDeleted } from './drafting/drafts';
 export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from './drafting/style';
 export { requestEdit, onEditRequested, onEditDeleted } from './editing/edits';
+export { recordAccess } from './audit/access';

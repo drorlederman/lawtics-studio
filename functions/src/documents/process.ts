@@ -88,6 +88,17 @@ export const onDocumentUploaded = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/documents/{docId}' },
   async (event) => {
     const { orgId, caseId, docId } = event.params;
+    // מזהה קבוע: טריגר שרץ פעמיים לא כותב את ההעלאה פעמיים ליומן
+    const by = event.data?.get('uploadedBy');
+    if (typeof by === 'string') {
+      await db
+        .doc(`orgs/${orgId}/audit/upload-${docId}`)
+        .create({ action: 'document.uploaded', actorUid: by, caseId, details: { targetId: docId }, at: FieldValue.serverTimestamp() })
+        .catch((err: { code?: number }) => {
+          // 6 = ALREADY_EXISTS: הטריגר רץ שוב, הרשומה כבר ביומן
+          if (err?.code !== 6) logger.error('upload audit failed', { orgId, caseId, docId, err: String(err) });
+        });
+    }
     await processDocument(orgId, caseId, docId);
   },
 );
