@@ -20,3 +20,4 @@ export {
   reviewGlobalSubmission,
 } from './documents/library';
 export { requestDraft, onDraftRequested, onDraftDeleted } from './drafting/drafts';
+export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from './drafting/style';

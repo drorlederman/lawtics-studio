@@ -11,6 +11,7 @@ import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { writeDraft, type DraftInput } from './agent';
 import { buildDocx } from './docx';
 import { citationKey } from './citations';
+import { profileToPrompt, type StyleProfile } from './style';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -23,6 +24,7 @@ interface DraftRequest {
   sourceDocIds: string[];
   examples: Array<z.infer<typeof exampleRef>>;
   instructions: string;
+  useStyle?: boolean;
 }
 
 /** בקשת ניסוח: נשמרת כרשומה בתיק, והסוכן רץ ברקע (הטריגר למטה) */
@@ -38,6 +40,7 @@ export const requestDraft = onCall(
         sourceDocIds: z.array(id).max(30).default([]),
         examples: z.array(exampleRef).max(5).default([]),
         instructions: z.string().trim().max(5000).default(''),
+        useStyle: z.boolean().default(true),
       }),
       req.data,
     );
@@ -59,6 +62,7 @@ export const requestDraft = onCall(
       sourceDocIds: [...new Set(input.sourceDocIds)],
       examples: input.examples,
       instructions: input.instructions,
+      useStyle: input.useStyle,
       status: 'queued',
       createdAt: FieldValue.serverTimestamp(),
     });
@@ -125,7 +129,15 @@ export const onDraftRequested = onDocumentCreated(
         if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text });
       }
 
+      // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
+      let styleProfile: string | undefined;
+      if (req.useStyle !== false) {
+        const sp = await db.doc(`users/${req.createdBy}/styleProfile/current`).get();
+        if (sp.exists) styleProfile = profileToPrompt(sp.data() as StyleProfile);
+      }
+
       const draft = await writeDraft(projectId(), {
+        styleProfile,
         track: req.track,
         docType: req.docType,
         instructions: req.instructions,

@@ -51,7 +51,7 @@ export const DRAFT_ERRORS: Record<string, string> = {
 export type ExampleRef = { kind: 'personal' | 'org' | 'global'; id: string };
 
 export const requestDraft = call<
-  { orgId: string; caseId: string; docType: string; sourceDocIds: string[]; examples: ExampleRef[]; instructions: string },
+  { orgId: string; caseId: string; docType: string; sourceDocIds: string[]; examples: ExampleRef[]; instructions: string; useStyle: boolean },
   { draftId: string }
 >('requestDraft');
 

@@ -67,8 +67,16 @@ describe('משתמשים', () => {
   });
 
   it('פרופיל סגנון פרטי למשתמש', async () => {
-    await assertSucceeds(setDoc(doc(fs('editor'), 'users/editor/styleProfile/current'), { tone: 'formal' }));
+    await assertFails(setDoc(doc(fs('editor'), 'users/editor/styleProfile/current'), { tone: 'formal' }));
+    await assertSucceeds(getDoc(doc(fs('editor'), 'users/editor/styleProfile/current')));
     await assertFails(getDoc(doc(fs('admin'), 'users/editor/styleProfile/current')));
+    const sample = { name: 'a.docx', storagePath: 'users/editor/styleSamples/a.docx', contentType: 'application/pdf', size: 4, status: 'uploaded' };
+    await assertSucceeds(setDoc(doc(fs('editor'), 'users/editor/styleSamples/s1'), sample));
+    await assertFails(setDoc(doc(fs('editor'), 'users/editor/styleSamples/s2'), { ...sample, status: 'ready' }));
+    await assertFails(setDoc(doc(fs('editor'), 'users/editor/styleSamples/s3'), { ...sample, storagePath: 'users/admin/styleSamples/a.docx' }));
+    await assertFails(setDoc(doc(fs('admin'), 'users/editor/styleSamples/s4'), sample));
+    await assertFails(updateDoc(doc(fs('editor'), 'users/editor/styleSamples/s1'), { status: 'ready' }));
+    await assertSucceeds(deleteDoc(doc(fs('editor'), 'users/editor/styleSamples/s1')));
   });
 });
 

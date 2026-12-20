@@ -103,11 +103,21 @@ service cloud.firestore {
       allow create, delete: if false;
 
       // פרופיל סגנון ודוגמאות כתיבה אישיות: שייכים למשתמש בלבד
+      // פרופיל הסגנון נבנה בשרת; המשתמש רק קורא
       match /styleProfile/{docId} {
-        allow read, write: if signedIn() && uid() == userId;
+        allow read: if signedIn() && uid() == userId;
+        allow write: if false;
       }
+      // מסמכים שהמשתמש כתב, לחילוץ הסגנון
       match /styleSamples/{sampleId} {
-        allow read, write: if signedIn() && uid() == userId;
+        allow read, delete: if signedIn() && uid() == userId;
+        allow create: if signedIn() && uid() == userId
+          && request.resource.data.keys().hasOnly(['name', 'storagePath', 'contentType', 'size', 'status', 'createdAt'])
+          && request.resource.data.status == 'uploaded'
+          && isString(request.resource.data.name, 500)
+          && request.resource.data.storagePath is string
+          && request.resource.data.storagePath.matches('^users/' + userId + '/styleSamples/[^/]+$');
+        allow update: if false;
       }
 
       // ספרייה אישית: רק בעל הספרייה. שדות העיבוד נכתבים בשרת.
