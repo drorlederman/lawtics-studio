@@ -212,7 +212,7 @@ describe('applyEdits on files saved by Word', () => {
     const res = await applyEdits(buf, [], [{ paragraph: 0, anchor: '', text: 'הערה\u0000' }], { ...opts, author: 'דנה\u0001' });
     const comments = (await part(res.buffer, 'word/comments.xml'))!;
     expect(comments).toContain('w:author="דנה"');
-    expect(comments).not.toMatch(/[\u0000\u0001]/);
+    expect([...comments].some((ch) => ch.charCodeAt(0) < 9)).toBe(false);
   });
 });
 
