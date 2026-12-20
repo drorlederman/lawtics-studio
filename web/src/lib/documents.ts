@@ -37,6 +37,8 @@ export interface CaseDocument {
   summary?: string;
   pageCount?: number;
   processingError?: string;
+  processingErrorDetail?: string;
+  classificationError?: string;
   extraction?: { method: string; chars: number; note?: string };
   manualOverride?: boolean;
   versionOf?: string; // מזהה המסמך הראשון בשרשרת הגרסאות

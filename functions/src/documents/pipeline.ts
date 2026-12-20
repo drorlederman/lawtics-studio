@@ -51,6 +51,7 @@ export async function claim<T>(ref: FirebaseFirestore.DocumentReference): Promis
       status: 'processing',
       processingStartedAt: FieldValue.serverTimestamp(),
       processingError: FieldValue.delete(),
+      processingErrorDetail: FieldValue.delete(),
     });
     return snap.data() as T;
   });

@@ -4,11 +4,12 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { z as z4 } from 'zod/v4';
 import { z } from 'zod';
-import { CLASSIFY_MODEL, ENFORCE_APP_CHECK, REGION, VERTEX_REGION, isEmulator } from '../config';
+import { ENFORCE_APP_CHECK, REGION, VERTEX_REGION, isEmulator } from '../config';
 import { DOC_TYPES, docTypesFor } from '../documents/doctypes';
 import { db } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { requireQuota } from '../lib/quota';
+import { withFastModel } from '../lib/models';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { projectId } from '../documents/pipeline';
 
@@ -55,8 +56,9 @@ export async function detectDocType(text: string, track: Track): Promise<Detecti
   if (isEmulator()) return keywordDetect(text, allowed);
   try {
     if (!client) client = new AnthropicVertex({ projectId: projectId(), region: VERTEX_REGION.value() });
-    const res = await client.messages.parse({
-      model: CLASSIFY_MODEL.value(),
+    const c = client;
+    const res = await withFastModel((model) => c.messages.parse({
+      model,
       max_tokens: 1000,
       system: SYSTEM,
       output_config: { effort: 'low', format: zodOutputFormat(detectionSchema) },
@@ -66,7 +68,7 @@ export async function detectDocType(text: string, track: Track): Promise<Detecti
           content: `קטגוריות: ${allowed.join(', ')}\n\n<request>\n${text.slice(0, 5000).replace(/<\/?request>/g, '')}\n</request>`,
         },
       ],
-    });
+    }));
     if (res.parsed_output) {
       const d = normalizeDetection(res.parsed_output, allowed);
       if (d.docType) return d;
