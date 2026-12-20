@@ -45,6 +45,7 @@ export const EDIT_STATUS: Record<EditStatus, string> = {
 };
 
 export const EDIT_ERRORS: Record<string, string> = {
+  budget: 'הגעתם לתקרת העלות החודשית שהוגדרה. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
   'model-quota': 'הגעתם למכסת השימוש במודל ב-Google Cloud (Vertex AI). יש לבקש הגדלת מכסה, ואז לנסות שוב.',
   refused: 'המודל סירב לערוך את המסמך. נסו לנסח את ההנחיות אחרת.',
   'too-long': 'רשימת השינויים ארוכה מדי לבקשה אחת. נסו לצמצם את ההיקף.',

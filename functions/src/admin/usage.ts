@@ -1,0 +1,129 @@
+import { onCall } from 'firebase-functions/v2/https';
+import { getAuth } from 'firebase-admin/auth';
+import { z } from 'zod';
+import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
+import { db, FieldValue } from '../lib/firebase';
+import { parse } from '../lib/guard';
+import { DEFAULT_PRICING, clearPricingCache, getLimits, getPricing, monthKey } from '../lib/usage';
+import { platformAudit, requirePlatformAdmin } from './platform';
+
+const callOpts = () => ({ region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() });
+const month = z.string().regex(/^\d{4}-\d{2}$/);
+
+type Snap = FirebaseFirestore.DocumentSnapshot;
+
+function summary(s: Snap | undefined) {
+  const d = s?.data() ?? {};
+  return {
+    costUsd: Number(d.costUsd ?? 0),
+    calls: Number(d.calls ?? 0),
+    ocrPages: Number(d.ocrPages ?? 0),
+    byModel: (d.byModel ?? {}) as Record<string, Record<string, number>>,
+    byFeature: (d.byFeature ?? {}) as Record<string, { calls: number; costUsd: number }>,
+  };
+}
+
+/** דוח שימוש ועלויות לחודש: סיכום, לפי ארגון, לפי משתמש, לפי יום, ותקרות */
+export const adminUsage = onCall(callOpts(), async (req) => {
+  await requirePlatformAdmin(req);
+  const { month: m } = parse(z.object({ month: month.optional() }), req.data ?? {});
+  const key = m ?? monthKey();
+  const root = db.doc(`usage/${key}`);
+  const [total, orgs, users, days, limits, pricing, orgDocs] = await Promise.all([
+    root.get(),
+    root.collection('orgs').get(),
+    root.collection('users').orderBy('costUsd', 'desc').limit(100).get(),
+    root.collection('days').get(),
+    getLimits(),
+    getPricing(),
+    db.collection('orgs').select('name', 'monthlyBudgetUsd').get(),
+  ]);
+
+  const orgInfo = new Map(orgDocs.docs.map((o) => [o.id, { name: String(o.get('name') ?? ''), budget: o.get('monthlyBudgetUsd') }]));
+  const orgRows = [
+    // גם ארגונים בלי שימוש החודש, כדי שאפשר יהיה להגדיר להם תקרה
+    ...orgDocs.docs.map((o) => o.id),
+    ...orgs.docs.map((o) => o.id).filter((id) => !orgInfo.has(id)),
+  ].map((id) => {
+    const u = summary(orgs.docs.find((d) => d.id === id));
+    const own = orgInfo.get(id)?.budget;
+    return {
+      orgId: id,
+      name: id === '_personal' ? 'שימוש אישי (סגנון, ספרייה אישית)' : (orgInfo.get(id)?.name ?? id),
+      monthlyBudgetUsd: typeof own === 'number' ? own : null,
+      effectiveBudgetUsd: typeof own === 'number' ? own : id === '_personal' ? null : limits.defaultOrgMonthlyUsd,
+      ...u,
+    };
+  });
+
+  // מיילים של המשתמשים (עד 100) לתצוגה
+  const ids = users.docs.map((u) => ({ uid: u.id }));
+  const emails = new Map<string, string>();
+  if (ids.length) {
+    const res = await getAuth().getUsers(ids);
+    res.users.forEach((u) => emails.set(u.uid, u.email ?? u.uid));
+  }
+
+  return {
+    month: key,
+    total: summary(total),
+    orgs: orgRows.sort((a, b) => b.costUsd - a.costUsd),
+    users: users.docs.map((u) => ({
+      uid: u.id,
+      email: emails.get(u.id) ?? u.id,
+      orgId: u.get('lastOrgId') ?? null,
+      costUsd: Number(u.get('costUsd') ?? 0),
+      calls: Number(u.get('calls') ?? 0),
+      ocrPages: Number(u.get('ocrPages') ?? 0),
+    })),
+    days: days.docs
+      .map((d) => ({ day: d.id, costUsd: Number(d.get('costUsd') ?? 0), calls: Number(d.get('calls') ?? 0) }))
+      .sort((a, b) => a.day.localeCompare(b.day)),
+    limits,
+    pricing,
+    defaultPricing: DEFAULT_PRICING,
+  };
+});
+
+const usd = z.number().min(0).max(1_000_000).nullable();
+
+/** תקרות עלות חודשיות למערכת, לארגון (ברירת מחדל) ולמשתמש */
+export const adminSetLimits = onCall(callOpts(), async (req) => {
+  const user = await requirePlatformAdmin(req);
+  const input = parse(
+    z.object({ globalMonthlyUsd: usd, defaultOrgMonthlyUsd: usd, defaultUserMonthlyUsd: usd }),
+    req.data,
+  );
+  const clean = (v: number | null) => (v && v > 0 ? v : null);
+  const data = {
+    globalMonthlyUsd: clean(input.globalMonthlyUsd),
+    defaultOrgMonthlyUsd: clean(input.defaultOrgMonthlyUsd),
+    defaultUserMonthlyUsd: clean(input.defaultUserMonthlyUsd),
+  };
+  await db.doc('platformSettings/limits').set({ ...data, updatedAt: FieldValue.serverTimestamp(), updatedBy: user.uid });
+  await platformAudit({ action: 'limits.updated', actorUid: user.uid, ...data });
+  return { ok: true };
+});
+
+const price = z.object({
+  input: z.number().min(0).max(1000),
+  output: z.number().min(0).max(1000),
+  cacheRead: z.number().min(0).max(1000),
+  cacheWrite: z.number().min(0).max(1000),
+});
+
+/** מחירון לחישוב העלות (דולר למיליון טוקנים, ודולר ל-1,000 עמודי OCR) */
+export const adminSetPricing = onCall(callOpts(), async (req) => {
+  const user = await requirePlatformAdmin(req);
+  const input = parse(
+    z.object({
+      models: z.record(z.string().regex(/^[a-z0-9.-]{3,80}$/), price).refine((m) => Object.keys(m).length <= 20),
+      ocrPer1000Pages: z.number().min(0).max(1000),
+    }),
+    req.data,
+  );
+  await db.doc('platformSettings/pricing').set({ ...input, updatedAt: FieldValue.serverTimestamp(), updatedBy: user.uid });
+  clearPricingCache();
+  await platformAudit({ action: 'pricing.updated', actorUid: user.uid });
+  return { ok: true };
+});

@@ -1,6 +1,7 @@
 import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
+import { trackModelUsage } from '../lib/usage';
 import { REDACT_MODEL, VERTEX_REGION, isEmulator } from '../config';
 
 /**
@@ -123,6 +124,7 @@ export async function redact(projectId: string, text: string): Promise<Redacted>
       output_config: { effort: 'low', format: zodOutputFormat(entitiesSchema) },
       messages: [{ role: 'user', content: `<document>\n${chunk}\n</document>` }],
     });
+    await trackModelUsage(REDACT_MODEL.value(), res.usage);
     if (res.stop_reason === 'refusal') throw new Error('redaction-refused');
     if (!res.parsed_output) throw new Error(`redaction-empty (${res.stop_reason})`);
     entities.push(...res.parsed_output.entities);

@@ -14,6 +14,7 @@ import { errorDetail } from '../lib/models';
 import { mergeClassification, type DocFields } from './merge';
 
 import { PROCESS_OPTS } from './pipeline';
+import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
 
 /**
@@ -118,8 +119,16 @@ export const onDocumentUploaded = onDocumentCreated(
         });
     }
     // מכסה יומית למעלה, נגד יצירה המונית של רשומות שמפעילות OCR
+    setUsageContext({ orgId, uid: typeof by === 'string' ? by : undefined, feature: 'documents' });
     if (typeof by !== 'string' || !(await consumeQuota(by, 'documentProcessing'))) {
       await event.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      return;
+    }
+    try {
+      await checkBudget(orgId, by);
+    } catch (err) {
+      if (!(err instanceof BudgetError)) throw err;
+      await event.data?.ref.update({ status: 'failed', processingError: 'budget' }).catch(() => undefined);
       return;
     }
     await processDocument(orgId, caseId, docId);
@@ -143,6 +152,8 @@ export const reprocessDocument = onCall(
     }
     if (!docSnap.exists) throw new HttpsError('not-found', 'המסמך לא נמצא');
     await requireQuota(user.uid, 'reprocess');
+    await requireBudget(input.orgId, user.uid);
+    setUsageContext({ orgId: input.orgId, uid: user.uid, feature: 'documents' });
     await processDocument(input.orgId, input.caseId, input.docId);
     return { status: (await docSnap.ref.get()).get('status') };
   },

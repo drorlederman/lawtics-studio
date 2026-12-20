@@ -2,6 +2,7 @@ import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
 import { DRAFT_MODEL, VERTEX_REGION, isEmulator } from '../config';
+import { trackModelUsage } from '../lib/usage';
 import type { Track } from '../lib/roles';
 
 /** המודל לא כותב XML: הוא מחזיר רשימת שינויים מדויקת, ומנוע ה-Word מחיל אותם */
@@ -98,6 +99,7 @@ export async function planEdits(projectId: string, input: EditInput): Promise<Ed
     messages: [{ role: 'user', content: editUserPrompt(input) }],
   });
   const msg = await stream.finalMessage();
+  await trackModelUsage(DRAFT_MODEL.value(), msg.usage);
   if (msg.stop_reason === 'refusal') throw new Error('edit-refused');
   if (msg.stop_reason === 'max_tokens') throw new Error('edit-too-long');
   const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
