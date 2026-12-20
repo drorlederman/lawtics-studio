@@ -1,4 +1,5 @@
 import { logger } from 'firebase-functions/v2';
+import { trackModelUsage, type TokenUsage } from './usage';
 import { CLASSIFY_MODEL, DRAFT_MODEL } from '../config';
 
 /**
@@ -17,13 +18,18 @@ function modelUnavailable(err: unknown): boolean {
  */
 export async function withFastModel<T>(fn: (model: string) => Promise<T>): Promise<T> {
   const fast = CLASSIFY_MODEL.value();
+  const run = async (model: string) => {
+    const r = await fn(model);
+    await trackModelUsage(model, (r as { usage?: TokenUsage }).usage);
+    return r;
+  };
   try {
-    return await fn(fast);
+    return await run(fast);
   } catch (err) {
     const fallback = DRAFT_MODEL.value();
     if (!modelUnavailable(err) || fallback === fast) throw err;
     logger.warn('fast model unavailable, falling back', { fast, fallback, err: String(err).slice(0, 300) });
-    return fn(fallback);
+    return run(fallback);
   }
 }
 

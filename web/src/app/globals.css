@@ -575,3 +575,13 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 .detected-type.empty { font-weight: 400; color: var(--muted); }
 .source-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
 .target-pick { color: var(--muted); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.meter { display: inline-flex; align-items: center; gap: 8px; }
+.meter-track { width: 90px; height: 8px; border-radius: 4px; background: #eceae4; overflow: hidden; display: inline-block; }
+.meter-fill { display: block; height: 100%; background: var(--primary); }
+.meter-fill.warn { background: var(--warn); }
+.meter-fill.over { background: var(--danger); }
+.day-bars { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 4px; height: 140px; direction: ltr; }
+.day-bars li { flex: 1; min-width: 6px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.day-bar { width: 100%; max-width: 22px; background: var(--primary); border-radius: 3px 3px 0 0; }
+.day-label { font-size: 11px; color: var(--muted); }

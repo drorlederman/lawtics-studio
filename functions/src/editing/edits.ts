@@ -11,6 +11,7 @@ import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { planEdits } from './agent';
 import { applyEdits, readParagraphs } from './ooxml';
 import { errorDetail } from '../lib/models';
+import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { requireQuota } from '../lib/quota';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -77,6 +78,7 @@ export const requestEdit = onCall(
     const src = await resolveSource(casePath, input.source);
     if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
     await requireQuota(user.uid, 'edit');
+    await requireBudget(input.orgId, user.uid);
 
     const author = input.author || String(req.auth?.token.name ?? '') || 'Lawtics';
     const ref = db.collection(`${casePath}/edits`).doc();
@@ -112,8 +114,10 @@ export const onEditRequested = onDocumentCreated(
     const ref = db.doc(`${casePath}/edits/${editId}`);
     const req = await claim<EditRequest>(ref);
     if (!req) return;
+    setUsageContext({ orgId, uid: req.createdBy, feature: 'edit' });
     const bucket = getStorage().bucket();
     try {
+      await checkBudget(orgId, req.createdBy);
       const [member, access, caseSnap] = await Promise.all([
         getMember(orgId, req.createdBy),
         db.doc(`${casePath}/access/${req.createdBy}`).get(),
@@ -170,7 +174,7 @@ export const onEditRequested = onDocumentCreated(
     } catch (err) {
       logger.error('editing failed', { orgId, caseId, editId, err: String(err) });
       const msg = String(err);
-      const code = msg.includes('refused')
+      const code = err instanceof BudgetError ? 'budget' : msg.includes('refused')
         ? 'refused'
         : msg.includes('too-long')
           ? 'too-long'

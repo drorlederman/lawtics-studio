@@ -115,6 +115,18 @@ describe('ארגון וחברים', () => {
     await assertFails(deleteDoc(doc(padmin, 'platformAudit/p1')));
     // מנהל מערכת לא מקבל גישה לתיק או לארגון בזכות ה-claim
     await assertFails(getDoc(doc(padmin, `orgs/${OTHER_ORG}`)));
+    // שימוש, עלויות, תקרות ומחירון: שרת בלבד (המסך קורא דרך פונקציה שבודקת מנהל מערכת)
+    await assertFails(getDoc(doc(padmin, 'usage/2026-12')));
+    await assertFails(getDoc(doc(padmin, 'usage/2026-12/orgs/org1')));
+    await assertFails(getDoc(doc(fs('admin'), 'usage/2026-12/orgs/org1')));
+    await assertFails(setDoc(doc(padmin, 'platformSettings/limits'), { globalMonthlyUsd: 1 }));
+    await assertFails(getDoc(doc(padmin, 'platformSettings/pricing')));
+    await assertFails(setDoc(doc(padmin, 'platformSettings/pricing'), { ocrPer1000Pages: 0 }));
+    await assertFails(setDoc(doc(fs('editor'), 'usage/2026-12/users/editor'), { costUsd: 0 }));
+    await assertFails(updateDoc(doc(padmin, 'usage/2026-12'), { costUsd: 0 }));
+    await assertFails(getDocs(collection(fs('editor'), 'usage/2026-12/users')));
+    // מנהל ארגון לא משנה לעצמו את תקרת העלות
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { monthlyBudgetUsd: 100000 }));
   });
 
   it('הזמנות ויומן פעולות: מנהל קורא, אף אחד לא כותב', async () => {

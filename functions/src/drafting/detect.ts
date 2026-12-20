@@ -11,6 +11,7 @@ import { getMember, parse, requireUser } from '../lib/guard';
 import { requireQuota } from '../lib/quota';
 import { withFastModel } from '../lib/models';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
+import { checkBudget, setUsageContext } from '../lib/usage';
 import { projectId } from '../documents/pipeline';
 
 /**
@@ -97,7 +98,10 @@ export const suggestDocType = onCall(
     if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
     await requireQuota(user.uid, 'docTypeSuggest');
+    setUsageContext({ orgId: input.orgId, uid: user.uid, feature: 'detect' });
+    // מעל התקרה: זיהוי לפי מילים בלבד, בלי מודל
+    const overBudget = await checkBudget(input.orgId, user.uid).then(() => false, () => true);
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
-    return detectDocType(input.text, track);
+    return overBudget ? keywordDetect(input.text, docTypesFor(track)) : detectDocType(input.text, track);
   },
 );

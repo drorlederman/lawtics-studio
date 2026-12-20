@@ -18,7 +18,7 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
  * מנהל מערכת: ה-claim בטוקן לא מספיק, כי טוקן שהונפק לפני ביטול ההרשאה או חסימה תקף עד שעה.
  * לכן בודקים את החשבון עצמו בכל קריאה: לא חסום, ה-claim עדיין קיים, והטוקן הונפק אחרי ביטול החיבורים האחרון.
  */
-async function requirePlatformAdmin(req: Parameters<typeof requireUser>[0]): Promise<AuthedUser> {
+export async function requirePlatformAdmin(req: Parameters<typeof requireUser>[0]): Promise<AuthedUser> {
   const user = requireUser(req);
   if (!user.platformAdmin) throw new HttpsError('permission-denied', 'רק מנהל מערכת');
   const record = await getAuth().getUser(user.uid);
@@ -31,7 +31,7 @@ async function requirePlatformAdmin(req: Parameters<typeof requireUser>[0]): Pro
 }
 
 /** יומן פעולות של מנהלי המערכת (נפרד מיומני הארגונים) */
-function platformAudit(event: Record<string, unknown>, tx?: FirebaseFirestore.Transaction) {
+export function platformAudit(event: Record<string, unknown>, tx?: FirebaseFirestore.Transaction) {
   const ref = db.collection('platformAudit').doc();
   const data = { ...event, at: FieldValue.serverTimestamp() };
   return tx ? tx.set(ref, data) : ref.set(data);
@@ -91,6 +91,7 @@ export const adminGetOrg = onCall(callOpts(), async (req) => {
     tracks: org.get('tracks') ?? [],
     status: org.get('status') === 'suspended' ? 'suspended' : 'active',
     createdAt: org.get('createdAt')?.toMillis?.() ?? null,
+    monthlyBudgetUsd: typeof org.get('monthlyBudgetUsd') === 'number' ? org.get('monthlyBudgetUsd') : null,
     cases: cases.data().count,
     usage,
     members: members.docs.map((m) => ({
@@ -118,6 +119,8 @@ export const adminUpdateOrg = onCall(callOpts(), async (req) => {
       name: z.string().trim().min(2).max(200).optional(),
       tracks: z.array(z.enum(TRACKS)).min(1).optional(),
       status: z.enum(['active', 'suspended']).optional(),
+      // תקרת עלות חודשית בדולרים; null = ברירת המחדל של המערכת
+      monthlyBudgetUsd: z.number().min(0).max(1_000_000).nullable().optional(),
     }),
     req.data,
   );
@@ -134,6 +137,9 @@ export const adminUpdateOrg = onCall(callOpts(), async (req) => {
     if (input.name) update.name = input.name;
     if (input.tracks) update.tracks = input.tracks;
     if (changeStatus) update.status = input.status;
+    if (input.monthlyBudgetUsd !== undefined) {
+      update.monthlyBudgetUsd = input.monthlyBudgetUsd && input.monthlyBudgetUsd > 0 ? input.monthlyBudgetUsd : FieldValue.delete();
+    }
     tx.update(orgRef, update);
 
     for (const m of members?.docs ?? []) {
@@ -143,7 +149,12 @@ export const adminUpdateOrg = onCall(callOpts(), async (req) => {
         tx.update(m.ref, { status: 'active', suspendedByOrg: FieldValue.delete() });
       }
     }
-    const details = { name: input.name, tracks: input.tracks, status: changeStatus ? input.status : undefined };
+    const details = {
+      name: input.name,
+      tracks: input.tracks,
+      status: changeStatus ? input.status : undefined,
+      monthlyBudgetUsd: input.monthlyBudgetUsd,
+    };
     writeAudit(input.orgId, { action: 'org.updated', actorUid: user.uid, details: JSON.parse(JSON.stringify(details)) }, tx);
     platformAudit({ action: 'org.updated', actorUid: user.uid, orgId: input.orgId, ...JSON.parse(JSON.stringify(details)) }, tx);
   });

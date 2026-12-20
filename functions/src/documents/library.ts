@@ -10,6 +10,7 @@ import { isActive, TRACKS, type Track } from '../lib/roles';
 import { claim, extract, PROCESS_OPTS, projectId, runClassify } from './pipeline';
 import { writeAudit } from '../lib/audit';
 import { addedWords, findLeaks, redact, redactShort } from './redact';
+import { checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
 
 /**
@@ -91,7 +92,8 @@ export const onPersonalExampleCreated = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'users/{uid}/examples/{exampleId}' },
   async (e) => {
     const { uid, exampleId } = e.params;
-    if (!(await consumeQuota(uid, 'example'))) {
+    setUsageContext({ uid, feature: 'library' });
+    if (!(await consumeQuota(uid, 'example')) || (await checkBudget(undefined, uid).then(() => false, () => true))) {
       await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
       return;
     }
@@ -104,7 +106,12 @@ export const onOrgExampleCreated = onDocumentCreated(
   async (e) => {
     const { orgId, exampleId } = e.params;
     const author = e.data?.get('authorUid');
-    if (typeof author !== 'string' || !(await consumeQuota(author, 'example'))) {
+    setUsageContext({ orgId, uid: typeof author === 'string' ? author : undefined, feature: 'library' });
+    if (
+      typeof author !== 'string' ||
+      !(await consumeQuota(author, 'example')) ||
+      (await checkBudget(orgId, author).then(() => false, () => true))
+    ) {
       await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
       return;
     }
@@ -170,6 +177,8 @@ export const proposeGlobalExample = onCall({ ...callOpts(), memory: '512MiB', ti
   );
   const { ex, textPath } = await loadOwnExample(user.uid, input);
   await requireQuota(user.uid, 'globalProposal');
+  await requireBudget(input.kind === 'org' ? (input.orgId ?? undefined) : undefined, user.uid);
+  setUsageContext({ orgId: input.kind === 'org' ? (input.orgId ?? undefined) : undefined, uid: user.uid, feature: 'library' });
   if (ex.status !== 'ready' || !ex.textPath) throw new HttpsError('failed-precondition', 'הדוגמה עדיין לא עובדה או שאין בה טקסט');
 
   // הנתיב נגזר בשרת ולא נלקח מהרשומה

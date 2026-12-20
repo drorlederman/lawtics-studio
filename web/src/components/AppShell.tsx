@@ -73,6 +73,7 @@ function Shell({ children }: { children: ReactNode }) {
     { href: '/admin/audit', label: 'יומן פעולות', icon: 'audit', show: currentOrg?.role === 'admin' },
     { href: '/admin/orgs', label: 'ניהול מערכת: ארגונים', icon: 'org', show: platformAdmin },
     { href: '/admin/users', label: 'ניהול מערכת: משתמשים', icon: 'users', show: platformAdmin },
+    { href: '/admin/usage', label: 'ניהול מערכת: שימוש ועלויות', icon: 'audit', show: platformAdmin },
   ];
 
   return (

@@ -2,6 +2,7 @@ import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { DRAFT_MODEL, VERTEX_REGION, isEmulator } from '../config';
 import type { Track } from '../lib/roles';
+import { trackModelUsage } from '../lib/usage';
 import { draftSchema, type Draft } from './schema';
 
 export interface DraftInput {
@@ -102,6 +103,7 @@ export async function writeDraft(projectId: string, input: DraftInput): Promise<
     messages: [{ role: 'user', content: userPrompt(input) }],
   });
   const msg = await stream.finalMessage();
+  await trackModelUsage(DRAFT_MODEL.value(), msg.usage);
   if (msg.stop_reason === 'refusal') throw new Error('draft-refused');
   if (msg.stop_reason === 'max_tokens') throw new Error('draft-too-long');
   const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');

@@ -14,6 +14,7 @@ import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
 import { detectDocType } from './detect';
+import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -65,6 +66,7 @@ export const requestDraft = onCall(
     }
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
     await requireQuota(user.uid, 'draft');
+    await requireBudget(input.orgId, user.uid);
 
     const ref = db.collection(`${casePath}/drafts`).doc();
     const batch = db.batch();
@@ -134,7 +136,9 @@ export const onDraftRequested = onDocumentCreated(
     const ref = db.doc(`${casePath}/drafts/${draftId}`);
     const req = await claim<DraftRequest>(ref);
     if (!req) return;
+    setUsageContext({ orgId, uid: req.createdBy, feature: 'draft' });
     try {
+      await checkBudget(orgId, req.createdBy);
       // הרשאה נבדקת שוב: ייתכן שהגישה הוסרה מאז הבקשה
       const [member, access, caseSnap] = await Promise.all([
         getMember(orgId, req.createdBy),
@@ -227,7 +231,7 @@ export const onDraftRequested = onDocumentCreated(
     } catch (err) {
       logger.error('drafting failed', { orgId, caseId, draftId, err: String(err) });
       const msg = String(err);
-      const code = msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
+      const code = err instanceof BudgetError ? 'budget' : msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
       await ref
         .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);

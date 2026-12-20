@@ -2,6 +2,7 @@ import { DocumentProcessorServiceClient } from '@google-cloud/documentai';
 import mammoth from 'mammoth';
 import { PDFDocument } from 'pdf-lib';
 import { logger } from 'firebase-functions/v2';
+import { trackOcrPages } from '../lib/usage';
 import { DOCAI_LOCATION } from '../config';
 
 /** Document AI מעבד עד 15 עמודים בבקשה סינכרונית; קבצים ארוכים מפוצלים */
@@ -56,6 +57,7 @@ async function ocr(projectId: string, content: Buffer, mimeType: string): Promis
     // עברית; Document AI מחזיר טקסט בסדר קריאה לוגי (מימין לשמאל), בלי היפוך אותיות
     processOptions: { ocrConfig: { hints: { languageHints: ['he', 'en'] } } },
   });
+  await trackOcrPages(res.document?.pages?.length ?? 1);
   return res.document?.text ?? '';
 }
 

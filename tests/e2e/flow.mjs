@@ -189,9 +189,11 @@ console.log('פרופיל סגנון');
   console.log('  ✓ הפרופיל נבנה ופרטי לבעליו');
 }
 
+let draftIdForBudget;
 console.log('ניסוח');
 {
   const { draftId } = await call('requestDraft', { orgId, caseId, instructions: 'ערר על החלטת שחרור, בדיקה' }, adminToken);
+  draftIdForBudget = draftId;
   const ref = getFirestore().doc(`orgs/${orgId}/cases/${caseId}/drafts/${draftId}`);
   let d = {};
   for (let i = 0; i < 40 && d.status !== 'ready' && d.status !== 'failed'; i++) {
@@ -394,6 +396,31 @@ await rejects(call('adminFindUser', { email: 'admin@example.com' }, lawyerToken)
   assert.ok(pa.includes('org.updated') && pa.includes('user.updated'));
   assert.ok(log.docs.filter((d) => d.get('action') === 'user.updated').every((d) => d.get('status') === 'done'));
   console.log('  ✓ חיפוש משתמש, חסימה ואיפוס אימות נרשמים ביומן המערכת');
+
+  // שימוש ועלויות: רק מנהל מערכת, ותקרה חוסמת פעולות שעולות כסף
+  await rejects(call('adminUsage', {}, lateAdminToken), 'PERMISSION_DENIED', 'רק מנהל מערכת רואה עלויות');
+  const month = new Date().toISOString().slice(0, 7);
+  await getFirestore().doc(`usage/${month}/orgs/${orgId}`).set({ costUsd: 12.5, calls: 3, ocrPages: 0 }, { merge: true });
+  await getFirestore().doc(`usage/${month}`).set({ costUsd: 12.5, calls: 3, ocrPages: 0 }, { merge: true });
+  const rep = await call('adminUsage', { month }, adminToken);
+  assert.ok(rep.total.costUsd >= 12.5 && rep.orgs.some((o) => o.orgId === orgId && o.costUsd >= 12.5));
+  await call('adminUpdateOrg', { orgId, monthlyBudgetUsd: 10 }, adminToken);
+  await rejects(
+    call('requestDraft', { orgId, caseId, instructions: 'ערר על החלטת שחרור, בדיקת תקרה' }, adminToken),
+    'RESOURCE_EXHAUSTED',
+    'ארגון מעל התקרה החודשית לא מנסח',
+  );
+  await call('adminUpdateOrg', { orgId, monthlyBudgetUsd: null }, adminToken);
+  await call('adminSetLimits', { globalMonthlyUsd: 5, defaultOrgMonthlyUsd: null, defaultUserMonthlyUsd: null }, adminToken);
+  await rejects(call('reprocessDocument', { orgId, caseId, docId: 'nope' }, adminToken), 'NOT_FOUND', 'מסמך שלא קיים');
+  await rejects(
+    call('requestEdit', { orgId, caseId, source: { kind: 'draft', id: draftIdForBudget }, instructions: 'הגהה', mode: 'track' }, adminToken),
+    'RESOURCE_EXHAUSTED',
+    'מעל תקרת המערכת אין עריכה',
+  );
+  await call('adminSetLimits', { globalMonthlyUsd: null, defaultOrgMonthlyUsd: null, defaultUserMonthlyUsd: null }, adminToken);
+  assert.equal((await call('adminUsage', { month }, adminToken)).limits.globalMonthlyUsd, null);
+  console.log('  ✓ דוח שימוש, תקרה לארגון ותקרה למערכת');
 }
 
 console.log('\nכל הבדיקות עברו');
