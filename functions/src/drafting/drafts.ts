@@ -13,6 +13,7 @@ import { buildDocx } from './docx';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
+import { detectDocType } from './detect';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -37,7 +38,8 @@ export const requestDraft = onCall(
       z.object({
         orgId: id,
         caseId: id,
-        docType: z.string().trim().min(1).max(100),
+        // ריק = זיהוי אוטומטי מתוך ההנחיות בזמן הניסוח
+        docType: z.string().trim().max(100).default(''),
         sourceDocIds: z.array(id).max(30).default([]),
         examples: z.array(exampleRef).max(5).default([]),
         instructions: z.string().trim().max(5000).default(''),
@@ -53,6 +55,9 @@ export const requestDraft = onCall(
     ]);
     if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
+    if (!input.docType && input.instructions.length < 10) {
+      throw new HttpsError('invalid-argument', 'כתבו בהנחיות איזה מסמך צריך, או בחרו סוג מסמך');
+    }
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
     await requireQuota(user.uid, 'draft');
 
@@ -147,10 +152,17 @@ export const onDraftRequested = onDocumentCreated(
         if (sp.exists) styleProfile = profileToPrompt(sp.data() as StyleProfile);
       }
 
+      // סוג המסמך לא נבחר: מזהים אותו מההנחיות ושומרים ברשומה כדי שיוצג ברשימה
+      let docType = req.docType;
+      if (!docType) {
+        docType = (await detectDocType(req.instructions, req.track)).docType || 'מסמך משפטי';
+        await ref.update({ docType, docTypeDetected: true });
+      }
+
       const draft = await writeDraft(projectId(), {
         styleProfile,
         track: req.track,
-        docType: req.docType,
+        docType,
         instructions: req.instructions,
         caseInfo: {
           title: c.title,

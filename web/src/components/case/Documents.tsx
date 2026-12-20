@@ -140,6 +140,11 @@ const PROCESSING_ERRORS: Record<string, string> = {
   'classification-failed': 'הסיווג האוטומטי נכשל',
   'too-many-pages': 'המסמך ארוך מ-1,500 עמודים. פצלו אותו לפני ההעלאה.',
   quota: 'הגעתם למכסת העיבוד היומית. אפשר לעבד שוב מחר.',
+  'pdf-unreadable': 'קובץ ה-PDF פגום או מוגן. נסו לשמור אותו מחדש (הדפסה ל-PDF) ולהעלות גרסה חדשה.',
+  'ocr-failed': 'סריקת הטקסט נכשלה. נסו "עיבוד חוזר".',
+  'ocr-timeout': 'הקובץ ארוך מדי לסריקה אחת. פצלו אותו לכמה קבצים.',
+  'service-busy': 'שירות הסריקה עמוס כרגע. נסו "עיבוד חוזר" בעוד כמה דקות.',
+  'processing-failed': 'העיבוד נכשל. נסו "עיבוד חוזר".',
 };
 
 export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) => void }) {
@@ -379,6 +384,14 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                   </span>
                 </div>
                 {d.summary && <p className="doc-summary">{d.summary}</p>}
+                {d.status === 'failed' && (
+                  <p className="error-text">{PROCESSING_ERRORS[d.processingError ?? ''] ?? PROCESSING_ERRORS['processing-failed']}</p>
+                )}
+                {d.status === 'ready' && d.extraction?.note?.startsWith('missing-pages:') && (
+                  <p className="muted small">
+                    לא ניתן היה לסרוק את העמודים {d.extraction.note.slice('missing-pages:'.length)}. שאר המסמך עובד.
+                  </p>
+                )}
                 {d.status === 'ready' && d.extraction?.method === 'none' && (
                   <p className="muted small">לא ניתן לחלץ טקסט מסוג קובץ זה. מומלץ להעלות PDF או DOCX.</p>
                 )}

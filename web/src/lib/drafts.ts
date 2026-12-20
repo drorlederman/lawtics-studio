@@ -56,6 +56,12 @@ export const requestDraft = call<
   { draftId: string }
 >('requestDraft');
 
+/** זיהוי סוג המסמך מתוך תיאור הבקשה (בזמן הקלדה) */
+export const suggestDocType = call<
+  { orgId: string; caseId: string; text: string },
+  { docType: string; category: string; confident: boolean }
+>('suggestDocType');
+
 const draftsCol = (orgId: string, caseId: string) => collection(firebase().db, 'orgs', orgId, 'cases', caseId, 'drafts');
 
 export function watchDrafts(orgId: string, caseId: string, onData: (d: DraftDoc[]) => void, onError: (e: unknown) => void) {

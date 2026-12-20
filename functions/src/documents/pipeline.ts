@@ -6,7 +6,7 @@ import { docTypesFor } from './doctypes';
 import { extractText, type Extracted } from './extract';
 
 /** הגדרות משותפות לפונקציות עיבוד קבצים */
-export const PROCESS_OPTS = { region: REGION, memory: '1GiB' as const, timeoutSeconds: 540 };
+export const PROCESS_OPTS = { region: REGION, memory: '2GiB' as const, timeoutSeconds: 540 };
 
 /** עיבוד שנתקע (למשל פונקציה שנקטעה) משתחרר אחרי הזמן הזה */
 const LEASE_MS = 10 * 60 * 1000;
