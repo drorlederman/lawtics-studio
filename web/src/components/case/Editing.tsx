@@ -198,6 +198,12 @@ export function Editing({ c, initialSource }: { c: CaseDoc; initialSource?: stri
                   )}
                 </div>
                 {e.status === 'failed' && <p className="error-text small">{EDIT_ERRORS[e.processingError ?? 'failed'] ?? EDIT_ERRORS.failed}</p>}
+                {e.status === 'failed' && e.processingErrorDetail && (
+                  <details className="muted small">
+                    <summary>פרטים טכניים</summary>
+                    <code dir="ltr">{e.processingErrorDetail}</code>
+                  </details>
+                )}
               </div>
               <div className="doc-actions">
                 {e.status === 'ready' && (

@@ -10,6 +10,7 @@ import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { planEdits } from './agent';
 import { applyEdits, readParagraphs } from './ooxml';
+import { errorDetail } from '../lib/models';
 import { requireQuota } from '../lib/quota';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -178,7 +179,9 @@ export const onEditRequested = onDocumentCreated(
             : msg.includes('not a docx')
               ? 'not-docx'
               : 'failed';
-      await ref.update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() }).catch(() => undefined);
+      await ref
+        .update({ status: 'failed', processingError: /429|quota exceeded/i.test(msg) ? 'model-quota' : code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
+        .catch(() => undefined);
     }
   },
 );
