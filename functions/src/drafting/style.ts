@@ -9,6 +9,7 @@ import { DRAFT_MODEL, ENFORCE_APP_CHECK, REGION, VERTEX_REGION, isEmulator } fro
 import { db, FieldValue } from '../lib/firebase';
 import { requireUser } from '../lib/guard';
 import { claim, extract, PROCESS_OPTS, projectId } from '../documents/pipeline';
+import { consumeQuota, requireQuota } from '../lib/quota';
 
 /**
  * פרופיל סגנון אישי: המשתמש מעלה מסמכים שכתב, השרת מחלץ מהם טקסט,
@@ -52,6 +53,10 @@ export const onStyleSampleCreated = onDocumentCreated(
   async (e) => {
     const { uid, sampleId } = e.params;
     const ref = db.doc(`users/${uid}/styleSamples/${sampleId}`);
+    if (!(await consumeQuota(uid, 'styleSample'))) {
+      await ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      return;
+    }
     const s = await claim<{ storagePath: string; contentType: string }>(ref);
     if (!s) return;
     try {
@@ -96,6 +101,7 @@ export const buildStyleProfile = onCall(
   { region: REGION, memory: '512MiB', timeoutSeconds: 540, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() },
   async (req) => {
     const user = requireUser(req);
+    await requireQuota(user.uid, 'styleProfile');
     const samples = await db.collection(`users/${user.uid}/styleSamples`).where('status', '==', 'ready').get();
     const bucket = getStorage().bucket();
     const texts: string[] = [];

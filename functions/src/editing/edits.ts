@@ -10,6 +10,7 @@ import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { planEdits } from './agent';
 import { applyEdits, readParagraphs } from './ooxml';
+import { requireQuota } from '../lib/quota';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -74,6 +75,7 @@ export const requestEdit = onCall(
     if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     const src = await resolveSource(casePath, input.source);
     if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
+    await requireQuota(user.uid, 'edit');
 
     const author = input.author || String(req.auth?.token.name ?? '') || 'Lawtics';
     const ref = db.collection(`${casePath}/edits`).doc();

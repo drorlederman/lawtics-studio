@@ -72,8 +72,19 @@ service cloud.firestore {
         && orgRole(orgId) != 'viewer';
     }
 
+    // אחראי תיק שהורד בארגון לתפקיד עורך או צופה מאבד את סמכויות האחריות (מחיקה, שיתוף)
     function isCaseOwner(orgId, caseId) {
-      return hasCaseAccess(orgId, caseId) && caseRole(orgId, caseId) == 'owner';
+      return hasCaseAccess(orgId, caseId) && caseRole(orgId, caseId) == 'owner'
+        && orgRole(orgId) in ['admin', 'partner'];
+    }
+
+    function optString(field, max) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is string && request.resource.data[field].size() <= max);
+    }
+
+    function validClientFields() {
+      return optString('idNumber', 30) && optString('phone', 40) && optString('email', 200) && optString('notes', 5000);
     }
 
     function onlyChanges(allowed) {
@@ -184,9 +195,13 @@ service cloud.firestore {
         allow read: if isPartnerOrAdmin(orgId);
         allow create: if isPartnerOrAdmin(orgId)
           && request.resource.data.createdBy == uid()
-          && isString(request.resource.data.name, 300);
+          && request.resource.data.keys().hasOnly(['name', 'idNumber', 'phone', 'email', 'notes', 'createdBy', 'createdAt'])
+          && isString(request.resource.data.name, 300)
+          && validClientFields();
         allow update: if isPartnerOrAdmin(orgId)
-          && request.resource.data.createdBy == resource.data.createdBy;
+          && onlyChanges(['name', 'idNumber', 'phone', 'email', 'notes'])
+          && isString(request.resource.data.name, 300)
+          && validClientFields();
         allow delete: if false;
       }
 
@@ -213,7 +228,7 @@ service cloud.firestore {
             && isString(request.resource.data.name, 500)
             && request.resource.data.storagePath is string
             && request.resource.data.storagePath.matches(
-                 '^orgs/' + orgId + '/cases/' + caseId + '/documents/[^/]+$')
+                 '^orgs/' + orgId + '/cases/' + caseId + '/documents/' + docId + '-[^/]+$')
             // שדות שהשרת ממלא (טקסט, תקציר, עיבוד) לא נכתבים מהלקוח
             && request.resource.data.keys().hasOnly(['name', 'storagePath', 'contentType', 'size',
                  'uploadedBy', 'uploadedAt', 'status', 'versionOf', 'version',

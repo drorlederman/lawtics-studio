@@ -12,6 +12,7 @@ import { claim, extract, runClassify } from './pipeline';
 import { mergeClassification, type DocFields } from './merge';
 
 import { PROCESS_OPTS } from './pipeline';
+import { consumeQuota, requireQuota } from '../lib/quota';
 
 /**
  * עיבוד מסמך: חילוץ טקסט (OCR לסריקות), שמירת הטקסט, סיווג אוטומטי ואירועים לציר הזמן.
@@ -56,7 +57,8 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
   } catch (err) {
     logger.error('document processing failed', { orgId, caseId, docId, err: String(err) });
     // פרטי השגיאה נשארים ביומן השרת; למשתמשים מוצג קוד כללי
-    const code = String(err).includes('classification') ? 'classification-failed' : 'processing-failed';
+    const msg = String(err);
+    const code = msg.includes('too-many-pages') ? 'too-many-pages' : msg.includes('classification') ? 'classification-failed' : 'processing-failed';
     await docRef
       .update({ status: 'failed', processingError: code, processingStartedAt: FieldValue.delete() })
       .catch(() => undefined); // המסמך נמחק בזמן העיבוד
@@ -99,6 +101,11 @@ export const onDocumentUploaded = onDocumentCreated(
           if (err?.code !== 6) logger.error('upload audit failed', { orgId, caseId, docId, err: String(err) });
         });
     }
+    // מכסה יומית למעלה, נגד יצירה המונית של רשומות שמפעילות OCR
+    if (typeof by !== 'string' || !(await consumeQuota(by, 'documentProcessing'))) {
+      await event.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      return;
+    }
     await processDocument(orgId, caseId, docId);
   },
 );
@@ -119,6 +126,7 @@ export const reprocessDocument = onCall(
       throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     }
     if (!docSnap.exists) throw new HttpsError('not-found', 'המסמך לא נמצא');
+    await requireQuota(user.uid, 'reprocess');
     await processDocument(input.orgId, input.caseId, input.docId);
     return { status: (await docSnap.ref.get()).get('status') };
   },

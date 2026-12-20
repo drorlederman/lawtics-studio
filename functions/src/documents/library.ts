@@ -9,7 +9,8 @@ import { getMember, parse, requireUser } from '../lib/guard';
 import { isActive, TRACKS, type Track } from '../lib/roles';
 import { claim, extract, PROCESS_OPTS, projectId, runClassify } from './pipeline';
 import { writeAudit } from '../lib/audit';
-import { findLeaks, redact, redactShort } from './redact';
+import { addedWords, findLeaks, redact, redactShort } from './redact';
+import { consumeQuota, requireQuota } from '../lib/quota';
 
 /**
  * ספריות דוגמאות:
@@ -90,6 +91,10 @@ export const onPersonalExampleCreated = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'users/{uid}/examples/{exampleId}' },
   async (e) => {
     const { uid, exampleId } = e.params;
+    if (!(await consumeQuota(uid, 'example'))) {
+      await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      return;
+    }
     await processExample(db.doc(`users/${uid}/examples/${exampleId}`), () => pathsFor({ kind: 'personal', uid, id: exampleId }));
   },
 );
@@ -98,6 +103,11 @@ export const onOrgExampleCreated = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'orgs/{orgId}/library/{exampleId}' },
   async (e) => {
     const { orgId, exampleId } = e.params;
+    const author = e.data?.get('authorUid');
+    if (typeof author !== 'string' || !(await consumeQuota(author, 'example'))) {
+      await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      return;
+    }
     await processExample(db.doc(`orgs/${orgId}/library/${exampleId}`), (ex) =>
       pathsFor({ kind: 'org', orgId, id: exampleId, authorUid: ex.authorUid }),
     );
@@ -159,6 +169,7 @@ export const proposeGlobalExample = onCall({ ...callOpts(), memory: '512MiB', ti
     req.data,
   );
   const { ex, textPath } = await loadOwnExample(user.uid, input);
+  await requireQuota(user.uid, 'globalProposal');
   if (ex.status !== 'ready' || !ex.textPath) throw new HttpsError('failed-precondition', 'הדוגמה עדיין לא עובדה או שאין בה טקסט');
 
   // הנתיב נגזר בשרת ולא נלקח מהרשומה
@@ -209,6 +220,13 @@ export const confirmGlobalSubmission = onCall(callOpts(), async (req) => {
   const snap = await ref.get();
   if (!snap.exists || snap.get('submitterUid') !== user.uid) throw new HttpsError('not-found', 'ההצעה לא נמצאה');
   if (snap.get('status') !== 'awaiting-user') throw new HttpsError('failed-precondition', 'ההצעה כבר נשלחה');
+  // אפשר רק למחוק או להשחיר: מילים שלא היו בטקסט שהשרת השחיר נחסמות
+  const added = addedWords([String(snap.get('redactedText') ?? ''), String(snap.get('title') ?? '')], `${input.title}\n${input.text}`);
+  if (added.length) {
+    throw new HttpsError('failed-precondition', 'בשלב הזה אפשר רק למחוק טקסט או להוסיף סימוני השחרה, לא להוסיף מילים חדשות.', {
+      added: added.slice(0, 20),
+    });
+  }
   const leaks = findLeaks(`${input.title}\n${(snap.get('topics') ?? []).join('\n')}\n${input.text}`);
   if (leaks.length) {
     throw new HttpsError('failed-precondition', 'נשארו בטקסט פרטים שנראים מזהים. יש להשחיר אותם לפני השליחה.', { leaks });

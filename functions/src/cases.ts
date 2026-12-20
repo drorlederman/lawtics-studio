@@ -20,7 +20,7 @@ const callOpts = () => ({
   enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value(),
 });
 
-const id = z.string().min(1).max(128);
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 const party = z.object({
   name: z.string().trim().min(1).max(300),
@@ -96,6 +96,14 @@ export const shareCase = onCall(callOpts(), async (req) => {
     const me = meSnap.data() as Parameters<typeof canShareCase>[0];
     if (!canShareCase(me, myAccess.get('role') as CaseRole | undefined)) {
       throw new HttpsError('permission-denied', 'רק אחראי התיק יכול לשתף אותו');
+    }
+    // אחראי התיק האחרון לא יכול להוריד את עצמו (או אחראי אחר) להרשאה נמוכה יותר
+    if (input.role !== 'owner') {
+      const owners = await tx.get(db.collection(`orgs/${input.orgId}/cases/${input.caseId}/access`).where('role', '==', 'owner'));
+      const ids = owners.docs.map((d) => d.id);
+      if (ids.length === 1 && ids[0] === input.uid) {
+        throw new HttpsError('failed-precondition', 'חייב להישאר אחראי תיק אחד לפחות');
+      }
     }
     const target = targetSnap.data() as Parameters<typeof isActive>[0];
     if (!isActive(target)) throw new HttpsError('failed-precondition', 'המשתמש אינו חבר פעיל בארגון');

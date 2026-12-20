@@ -136,6 +136,12 @@ function EditDialog({
   );
 }
 
+const PROCESSING_ERRORS: Record<string, string> = {
+  'classification-failed': 'הסיווג האוטומטי נכשל',
+  'too-many-pages': 'המסמך ארוך מ-1,500 עמודים. פצלו אותו לפני ההעלאה.',
+  quota: 'הגעתם למכסת העיבוד היומית. אפשר לעבד שוב מחר.',
+};
+
 export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) => void }) {
   const { user } = useAuth();
   const [docs, setDocs] = useState<CaseDocument[] | null>(null);
@@ -368,7 +374,7 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                   {d.party && <span>{d.party}</span>}
                   <span>{formatSize(d.size)}</span>
                   {d.pageCount ? <span>{d.pageCount} עמ׳</span> : null}
-                  <span className={`status status-${d.status}`} title={d.processingError === 'classification-failed' ? 'הסיווג האוטומטי נכשל' : d.processingError ? 'חילוץ הטקסט נכשל' : undefined}>
+                  <span className={`status status-${d.status}`} title={d.processingError ? (PROCESSING_ERRORS[d.processingError] ?? 'חילוץ הטקסט נכשל') : undefined}>
                     {STATUS_LABELS[d.status] ?? d.status}
                   </span>
                 </div>

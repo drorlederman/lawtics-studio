@@ -38,7 +38,8 @@ service firebase.storage {
     }
 
     function isCaseOwner(orgId, caseId) {
-      return hasCaseAccess(orgId, caseId) && caseAccess(orgId, caseId).data.role == 'owner';
+      return hasCaseAccess(orgId, caseId) && caseAccess(orgId, caseId).data.role == 'owner'
+        && member(orgId).data.role in ['admin', 'partner'];
     }
 
     // PDF, Word (חדש וישן), RTF, טקסט ותמונות/סריקות

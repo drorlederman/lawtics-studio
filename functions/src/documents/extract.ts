@@ -5,6 +5,8 @@ import { DOCAI_LOCATION } from '../config';
 
 /** Document AI מעבד עד 15 עמודים בבקשה סינכרונית; קבצים ארוכים מפוצלים */
 const PAGES_PER_CHUNK = 15;
+/** תקרת עמודים לסריקה אחת (עלות OCR); מסמך ארוך יותר מפצלים לפני העלאה */
+export const MAX_OCR_PAGES = 1500;
 
 const OCR_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/tiff', 'image/webp']);
 
@@ -59,6 +61,7 @@ async function ocr(projectId: string, content: Buffer, mimeType: string): Promis
 async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: string; pageCount: number }> {
   const src = await PDFDocument.load(content, { ignoreEncryption: true });
   const pageCount = src.getPageCount();
+  if (pageCount > MAX_OCR_PAGES) throw new Error('too-many-pages');
   if (pageCount <= PAGES_PER_CHUNK) return { text: await ocr(projectId, content, 'application/pdf'), pageCount };
 
   const parts: string[] = [];

@@ -32,6 +32,11 @@ export interface AuditEvent {
   details?: Record<string, unknown>;
 }
 
+/** רשומת יומן בתוך batch, יחד עם השינוי שהיא מתעדת */
+export function auditInBatch(batch: FirebaseFirestore.WriteBatch, orgId: string, event: AuditEvent): void {
+  batch.set(db.collection(`orgs/${orgId}/audit`).doc(), { ...event, at: FieldValue.serverTimestamp() });
+}
+
 /** יומן פעולות: נכתב רק מהשרת (הכללים חוסמים כתיבה מהלקוח). */
 export function writeAudit(orgId: string, event: AuditEvent, tx: Transaction): void;
 export function writeAudit(orgId: string, event: AuditEvent): Promise<unknown>;

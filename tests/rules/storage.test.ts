@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
+import { doc, setDoc } from 'firebase/firestore';
 import { CASE, ORG, as, createEnv, noMfa, seed } from './setup';
 
 let env: RulesTestEnvironment;
@@ -76,6 +77,13 @@ describe('Storage: קבצי תיק', () => {
     await assertFails(getBytes(ref(st('admin'), path)));
     await assertFails(getBytes(ref(st('outsider'), path)));
     await assertFails(uploadBytes(ref(st('partner'), path), pdf, { contentType: 'application/pdf' }));
+  });
+
+  it('אחראי תיק שהורד בארגון לא מוחק קבצים', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `orgs/${ORG}/members/partner`), { role: 'editor', status: 'active' }, { merge: true });
+    });
+    await assertFails(deleteObject(ref(st('partner'), `${base}/existing.pdf`)));
   });
 
   it('דוגמאות סגנון אישיות', async () => {
