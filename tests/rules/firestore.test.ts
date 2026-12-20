@@ -221,6 +221,21 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertFails(getDoc(doc(fs('outsider'), `${casePath}/drafts/dr1`)));
   });
 
+  it('עריכות Word: השרת יוצר, חברי התיק קוראים, יוצר העריכה או אחראי התיק מוחקים', async () => {
+    await assertFails(addDoc(collection(fs('editor'), `${casePath}/edits`), { createdBy: 'editor', status: 'queued' }));
+    await assertSucceeds(getDoc(doc(fs('viewer'), `${casePath}/edits/ed1`)));
+    await assertFails(getDoc(doc(fs('outsider'), `${casePath}/edits/ed1`)));
+    await assertFails(updateDoc(doc(fs('editor'), `${casePath}/edits/ed1`), { outputPath: 'orgs/x/y.docx' }));
+    await assertFails(deleteDoc(doc(fs('viewer'), `${casePath}/edits/ed1`)));
+    await assertFails(deleteDoc(doc(fs('editor'), `${casePath}/edits/ed2`)));
+    // תפקיד בארגון או השעיה: אין קריאה ואין מחיקה
+    await assertFails(getDoc(doc(fs('admin'), `${casePath}/edits/ed1`)));
+    await assertFails(deleteDoc(doc(fs('admin'), `${casePath}/edits/ed1`)));
+    await assertFails(getDoc(doc(fs('suspended'), `${casePath}/edits/ed1`)));
+    await assertSucceeds(deleteDoc(doc(fs('editor'), `${casePath}/edits/ed1`)));
+    await assertSucceeds(deleteDoc(doc(fs('partner'), `${casePath}/edits/ed2`)));
+  });
+
   it('פסיקה בתיק: עורך מוסיף ומאמת, צופה רק קורא', async () => {
     const col = collection(fs('editor'), `${casePath}/caselaw`);
     const manual = { citation: 'ע"פ 1234/20 פלוני נ\' מדינת ישראל', kind: 'case', source: 'manual', createdBy: 'editor' };

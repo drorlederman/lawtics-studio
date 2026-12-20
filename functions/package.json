@@ -16,9 +16,11 @@
     "@anthropic-ai/sdk": "^1.23.0",
     "@anthropic-ai/vertex-sdk": "^1.2.2",
     "@google-cloud/documentai": "^10.4.1",
+    "@xmldom/xmldom": "^0.9.12",
     "docx": "^9.18.0",
     "firebase-admin": "^13.5.1",
     "firebase-functions": "^7.4.1",
+    "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "pdf-lib": "^1.17.1",
     "zod": "^4.6.7"

@@ -67,6 +67,17 @@ describe('Storage: קבצי תיק', () => {
     );
   });
 
+  it('קובץ עריכה: צופה בתיק קורא, מנהל בלי גישה לתיק לא, ואף אחד לא כותב', async () => {
+    const path = `orgs/${ORG}/cases/${CASE}/generated/edits/e1.docx`;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), pdf, { contentType: 'application/pdf' });
+    });
+    await assertSucceeds(getBytes(ref(st('viewer'), path)));
+    await assertFails(getBytes(ref(st('admin'), path)));
+    await assertFails(getBytes(ref(st('outsider'), path)));
+    await assertFails(uploadBytes(ref(st('partner'), path), pdf, { contentType: 'application/pdf' }));
+  });
+
   it('דוגמאות סגנון אישיות', async () => {
     await assertSucceeds(
       uploadBytes(ref(st('editor'), 'users/editor/styleSamples/s.pdf'), pdf, { contentType: 'application/pdf' }),

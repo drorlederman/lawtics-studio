@@ -524,3 +524,10 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 .profile-grid dd { margin: 0; }
 .excerpt { margin: 0; padding: 10px 14px; border-inline-start: 3px solid #c9a45c; background: #faf9f6; font-family: 'Frank Ruhl Libre', serif; line-height: 1.7; }
 @media (max-width: 720px) { .profile-grid { grid-template-columns: 1fr; } }
+
+/* רשימת השינויים בעריכת מסמך */
+.change-list { margin: 0; padding-inline-start: 22px; display: grid; gap: 10px; }
+.change-list del { color: #b42318; background: #fef3f2; text-decoration: line-through; }
+.change-list ins { color: #067647; background: #ecfdf3; text-decoration: none; }
+.change-failed { opacity: 0.75; }
+.change-failed del, .change-failed ins { background: none; }

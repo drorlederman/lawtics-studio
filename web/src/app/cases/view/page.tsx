@@ -7,6 +7,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { AppShell } from '@/components/AppShell';
 import { CaseDetails, DeadlineBadge } from '@/components/case/CaseDetails';
 import { Documents } from '@/components/case/Documents';
+import { Editing } from '@/components/case/Editing';
 import { Sharing } from '@/components/case/Sharing';
 import { Timeline } from '@/components/case/Timeline';
 import { Drafting } from '@/components/case/Drafting';
@@ -16,13 +17,14 @@ import { getCase } from '@/lib/cases';
 import { firebase } from '@/lib/firebase';
 import { CASE_ROLE_LABELS, CASE_TYPE_LABELS, TRACK_LABELS, errorMessage, type CaseDoc } from '@/lib/types';
 
-type Tab = 'documents' | 'drafts' | 'caselaw' | 'timeline' | 'details' | 'sharing';
+type Tab = 'documents' | 'drafts' | 'editing' | 'caselaw' | 'timeline' | 'details' | 'sharing';
 
 function CaseView() {
   const params = useSearchParams();
   const router = useRouter();
   const id = params.get('id');
   const tabParam = params.get('tab') as Tab | null;
+  const srcParam = params.get('src') ?? undefined;
   const { user, currentOrg } = useAuth();
   const [c, setC] = useState<CaseDoc | null | undefined>(undefined);
   const [clientName, setClientName] = useState<string>();
@@ -64,11 +66,14 @@ function CaseView() {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'documents', label: 'מסמכים' },
     { id: 'drafts', label: 'ניסוח' },
+    { id: 'editing', label: 'עריכה' },
     { id: 'caselaw', label: 'פסיקה' },
     { id: 'timeline', label: 'ציר זמן' },
     { id: 'details', label: 'פרטים ומועדים' },
     ...(canShare ? [{ id: 'sharing' as Tab, label: 'שיתוף' }] : []),
   ];
+  const editFrom = (src: string) =>
+    router.replace(`/cases/view?id=${encodeURIComponent(c.id)}&tab=editing&src=${encodeURIComponent(src)}`);
   const tab: Tab = tabs.some((t) => t.id === tabParam) ? (tabParam as Tab) : 'documents';
   const next = [...(c.deadlines ?? [])]
     .filter((d) => d.date >= new Date().toISOString().slice(0, 10))
@@ -121,10 +126,15 @@ function CaseView() {
       </div>
 
       <div role="tabpanel">
-        {tab === 'documents' && <Documents c={c} />}
+        {tab === 'documents' && <Documents c={c} onEdit={(docId) => editFrom(`document:${docId}`)} />}
         {tab === 'drafts' && (
-          <Drafting c={c} onCaseLaw={() => router.replace(`/cases/view?id=${encodeURIComponent(c.id)}&tab=caselaw`)} />
+          <Drafting
+            c={c}
+            onCaseLaw={() => router.replace(`/cases/view?id=${encodeURIComponent(c.id)}&tab=caselaw`)}
+            onEdit={(draftId) => editFrom(`draft:${draftId}`)}
+          />
         )}
+        {tab === 'editing' && <Editing key={srcParam ?? ''} c={c} initialSource={srcParam} />}
         {tab === 'caselaw' && <CaseLawTab c={c} />}
         {tab === 'timeline' && <Timeline c={c} />}
         {tab === 'details' && <CaseDetails c={c} clientName={clientName} onChange={(p) => setC({ ...c, ...p })} />}

@@ -232,6 +232,14 @@ service cloud.firestore {
             || (canEditCase(orgId, caseId) && resource.data.createdBy == uid());
         }
 
+        // עריכות של קבצי Word: נוצרות ומתעדכנות רק מהשרת
+        match /edits/{editId} {
+          allow read: if hasCaseAccess(orgId, caseId);
+          allow create, update: if false;
+          allow delete: if isCaseOwner(orgId, caseId)
+            || (canEditCase(orgId, caseId) && resource.data.createdBy == uid());
+        }
+
         // לשונית "פסיקה": הפניות שנמצאו בטיוטות או שנוספו ידנית
         match /caselaw/{citationId} {
           allow read: if hasCaseAccess(orgId, caseId);

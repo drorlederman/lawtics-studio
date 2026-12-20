@@ -136,7 +136,7 @@ function EditDialog({
   );
 }
 
-export function Documents({ c }: { c: CaseDoc }) {
+export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) => void }) {
   const { user } = useAuth();
   const [docs, setDocs] = useState<CaseDocument[] | null>(null);
   const [error, setError] = useState('');
@@ -390,6 +390,11 @@ export function Documents({ c }: { c: CaseDoc }) {
                 {canEdit && (
                   <button className="btn btn-secondary btn-sm" onClick={() => setEditing(d)}>
                     סיווג
+                  </button>
+                )}
+                {canEdit && onEdit && (d.contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || /\.docx$/i.test(d.name)) && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => onEdit(d.id)}>
+                    עריכה
                   </button>
                 )}
                 {canEdit && d.status === 'failed' && (

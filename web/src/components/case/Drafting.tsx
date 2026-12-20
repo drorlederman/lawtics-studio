@@ -183,7 +183,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
   );
 }
 
-export function Drafting({ c, onCaseLaw }: { c: CaseDoc; onCaseLaw: () => void }) {
+export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () => void; onEdit?: (draftId: string) => void }) {
   const { user } = useAuth();
   const [drafts, setDrafts] = useState<DraftDoc[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -235,6 +235,11 @@ export function Drafting({ c, onCaseLaw }: { c: CaseDoc; onCaseLaw: () => void }
                     <button className="btn btn-sm" onClick={() => void downloadDraft(d).catch((e) => setError(errorMessage(e)))}>
                       הורדת Word
                     </button>
+                    {canEdit && onEdit && (
+                      <button className="btn btn-secondary btn-sm" onClick={() => onEdit(d.id)}>
+                        עריכה
+                      </button>
+                    )}
                   </>
                 )}
                 {(c.myRole === 'owner' || d.createdBy === user?.uid) && (
