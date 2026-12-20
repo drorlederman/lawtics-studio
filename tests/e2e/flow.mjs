@@ -317,5 +317,65 @@ for (const a of ['case.created', 'case.shared', 'member.invited', 'member.joined
 assert.equal(actions.filter((a) => a === 'case.viewed').length, 1, 'צפיות חוזרות מאוחדות');
 console.log('  ✓ יומן הפעולות תיעד את כל הפעולות');
 
+console.log('ניהול מערכת');
+await rejects(call('adminListOrgs', {}, lawyerToken), 'PERMISSION_DENIED', 'משתמש רגיל לא רואה את ניהול המערכת');
+await rejects(call('adminFindUser', { email: 'admin@example.com' }, lawyerToken), 'PERMISSION_DENIED', 'משתמש רגיל לא מחפש משתמשים');
+{
+  const { orgs } = await call('adminListOrgs', {}, adminToken);
+  const row = orgs.find((o) => o.id === orgId);
+  assert.ok(row && row.members >= 2 && row.cases >= 1 && row.usage['draft.requested'] >= 1);
+  assert.equal(row.status, 'active');
+  console.log('  ✓ רשימת ארגונים עם ספירות ושימוש');
+
+  const detail = await call('adminGetOrg', { orgId }, adminToken);
+  assert.ok(detail.members.some((m) => m.uid === lawyerUid && m.status === 'suspended'));
+  assert.ok(!JSON.stringify(detail).includes('מדינת ישראל'), 'אין תוכן תיקים בפרטי הארגון');
+  await rejects(
+    call('adminSetMemberRole', { orgId, uid: adminUid, role: 'editor' }, adminToken),
+    'FAILED_PRECONDITION',
+    'מנהל מערכת לא מוריד את מנהל הארגון האחרון',
+  );
+
+  // השעיית ארגון: כולם מאבדים גישה וההזמנות נחסמות; החזרה משחררת רק את מי שהושעה בגלל הארגון
+  const inv2 = await call('inviteMember', { orgId, email: 'late@example.com', role: 'viewer' }, adminToken);
+  const lateUid = await signupWithMfa('late@example.com');
+  const lateToken = await login('late@example.com');
+  await call('adminUpdateOrg', { orgId, status: 'suspended' }, adminToken);
+  assert.equal(await readDoc(`orgs/${orgId}/cases/${caseId}`, adminToken), 403);
+  await rejects(
+    call('acceptInvite', { token: new URL(inv2.link).searchParams.get('token') }, lateToken),
+    'FAILED_PRECONDITION',
+    'אי אפשר להצטרף לארגון מושעה',
+  );
+  await rejects(call('createCase', { orgId, title: 'x', track: 'private', caseType: 'legal' }, adminToken), 'PERMISSION_DENIED', 'מנהל ארגון מושעה לא פותח תיק');
+  console.log('  ✓ השעיית ארגון חוסמת את כל החברים');
+  await rejects(call('updateMember', { orgId, uid: lawyerUid, status: 'active' }, adminToken), 'PERMISSION_DENIED', 'מנהל ארגון מושעה לא מחזיר חברים');
+  await call('adminUpdateOrg', { orgId, status: 'active', name: 'משרד בדיקה מעודכן' }, adminToken);
+  assert.equal(await readDoc(`orgs/${orgId}/cases/${caseId}`, adminToken), 200);
+  assert.equal(await readDoc(`orgs/${orgId}/cases/${caseId}`, lawyerToken), 403);
+  console.log('  ✓ החזרה לפעילות לא משחררת משתמש שהושעה בנפרד');
+
+  const { user } = await call('adminFindUser', { email: 'Lawyer@Example.com' }, adminToken);
+  assert.equal(user.uid, lawyerUid);
+  assert.ok(user.mfaFactors.length === 1 && user.memberships.some((m) => m.orgId === orgId));
+  assert.equal((await call('adminFindUser', { email: 'nobody@example.com' }, adminToken)).user, null);
+  await rejects(call('adminUpdateUser', { uid: adminUid, disabled: true }, adminToken), 'FAILED_PRECONDITION', 'מנהל מערכת לא חוסם את עצמו');
+  await call('adminUpdateUser', { uid: lawyerUid, resetMfa: true, disabled: true }, adminToken);
+  const after = (await call('adminFindUser', { email: 'lawyer@example.com' }, adminToken)).user;
+  assert.ok(after.disabled && after.mfaFactors.length === 0);
+  // מנהל מערכת שההרשאה שלו בוטלה נחסם מיד, גם עם טוקן שעדיין בתוקף
+  await call('adminUpdateUser', { uid: lateUid, platformAdmin: true }, adminToken);
+  const lateAdminToken = await login('late@example.com');
+  assert.ok((await call('adminListOrgs', {}, lateAdminToken)).orgs.length >= 1);
+  await rejects(call('adminUpdateUser', { uid: adminUid, disabled: true }, lateAdminToken), 'FAILED_PRECONDITION', 'אי אפשר לחסום מנהל מערכת אחר');
+  await call('adminUpdateUser', { uid: lateUid, platformAdmin: false }, adminToken);
+  await rejects(call('adminListOrgs', {}, lateAdminToken), 'PERMISSION_DENIED', 'הרשאה שבוטלה נחסמת מיד');
+  const log = await getFirestore().collection('platformAudit').get();
+  const pa = log.docs.map((d) => d.get('action'));
+  assert.ok(pa.includes('org.updated') && pa.includes('user.updated'));
+  assert.ok(log.docs.filter((d) => d.get('action') === 'user.updated').every((d) => d.get('status') === 'done'));
+  console.log('  ✓ חיפוש משתמש, חסימה ואיפוס אימות נרשמים ביומן המערכת');
+}
+
 console.log('\nכל הבדיקות עברו');
 process.exit(0);

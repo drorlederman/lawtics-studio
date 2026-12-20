@@ -3,6 +3,7 @@ import { db, FieldValue } from './firebase';
 
 export type AuditAction =
   | 'org.created'
+  | 'org.updated'
   | 'member.invited'
   | 'member.joined'
   | 'member.roleChanged'

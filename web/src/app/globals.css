@@ -559,3 +559,15 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
   .stack-table td select { margin-top: 4px; }
   .table-wrap { overflow-x: visible; }
 }
+
+/* ניהול המערכת */
+.badge-danger { background: #fbeeee; color: var(--danger); }
+.badge-ok { background: #e9f3ec; color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.stat strong { font-size: 24px; font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--muted); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.danger-zone { border-color: #e3c4c4; }
