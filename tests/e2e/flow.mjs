@@ -160,6 +160,16 @@ await rejects(
   'FAILED_PRECONDITION',
   'אי אפשר להסיר את אחראי התיק האחרון',
 );
+await rejects(
+  call('shareCase', { orgId, caseId, uid: adminUid, role: 'viewer' }, adminToken),
+  'FAILED_PRECONDITION',
+  'אחראי התיק האחרון לא מוריד את עצמו לצופה',
+);
+await rejects(
+  call('shareCase', { orgId: '../x', caseId, uid: adminUid, role: 'viewer' }, adminToken),
+  'INVALID_ARGUMENT',
+  'מזהה עם תווי נתיב נדחה',
+);
 
 console.log('פרופיל סגנון');
 {

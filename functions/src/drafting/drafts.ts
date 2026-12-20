@@ -12,6 +12,7 @@ import { writeDraft, type DraftInput } from './agent';
 import { buildDocx } from './docx';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
+import { requireQuota } from '../lib/quota';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -53,6 +54,7 @@ export const requestDraft = onCall(
     if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
     if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
     const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
+    await requireQuota(user.uid, 'draft');
 
     const ref = db.collection(`${casePath}/drafts`).doc();
     const batch = db.batch();

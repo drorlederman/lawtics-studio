@@ -48,6 +48,17 @@ export function regexRedact(text: string): { text: string; count: number } {
 }
 
 /** מה נשאר בטקסט שנראה כמו פרט מזהה (לבדיקה אחרי עריכה ידנית) */
+const words = (s: string) => s.match(/[\p{L}\p{N}'"״׳-]+/gu) ?? [];
+
+/**
+ * המגיש רשאי רק למחוק טקסט או להוסיף סימוני השחרה. מחזיר מילים חדשות שלא היו בטקסט שהשרת השחיר,
+ * כדי שאי אפשר יהיה להחזיר את הנוסח המקורי (שמות, כתובות) בשלב האישור.
+ */
+export function addedWords(serverTexts: string[], submitted: string): string[] {
+  const allowed = new Set([...serverTexts.flatMap(words), ...Object.values(PLACEHOLDERS).flatMap(words), 'להשלמה']);
+  return [...new Set(words(submitted).filter((w) => !allowed.has(w)))];
+}
+
 export function findLeaks(text: string): string[] {
   const found: string[] = [];
   for (const [, re] of PATTERNS) for (const m of text.matchAll(re)) found.push(m[0]);

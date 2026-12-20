@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { APP_URL, ENFORCE_APP_CHECK, INVITE_TTL_DAYS, REGION, isEmulator } from './config';
-import { writeAudit } from './lib/audit';
+import { auditInBatch, writeAudit, type AuditEvent } from './lib/audit';
 import { db, FieldValue, Timestamp } from './lib/firebase';
 import { getMember, parse, requireUser } from './lib/guard';
 import {
@@ -19,7 +19,7 @@ const callOpts = () => ({
   enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value(),
 });
 
-const orgId = z.string().min(1).max(128);
+const orgId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const email = z.string().email().max(320);
 
 async function queueInviteEmail(to: string, orgName: string, link: string, role: OrgRole) {
@@ -50,10 +50,13 @@ async function createInvite(params: {
   email: string;
   role: OrgRole;
   invitedBy: string;
-}) {
+}, audit?: AuditEvent) {
   const token = newToken();
   const ref = db.collection(`orgs/${params.orgId}/invites`).doc();
-  await ref.set({
+  // ההזמנה והרישום ביומן נכתבים יחד
+  const batch = db.batch();
+  if (audit) auditInBatch(batch, params.orgId, audit);
+  batch.set(ref, {
     email: params.email,
     role: params.role,
     orgId: params.orgId,
@@ -64,6 +67,7 @@ async function createInvite(params: {
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Timestamp.fromMillis(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000),
   });
+  await batch.commit();
   const link = `${APP_URL.value()}/invite?token=${encodeURIComponent(token)}`;
   await queueInviteEmail(params.email, params.orgName, link, params.role);
   return { inviteId: ref.id, link };
@@ -146,8 +150,7 @@ export const inviteMember = onCall(callOpts(), async (req) => {
     email: target,
     role: input.role,
     invitedBy: user.uid,
-  });
-  await writeAudit(input.orgId, {
+  }, {
     action: 'member.invited',
     actorUid: user.uid,
     targetEmail: target,
@@ -158,15 +161,18 @@ export const inviteMember = onCall(callOpts(), async (req) => {
 
 export const revokeInvite = onCall(callOpts(), async (req) => {
   const user = requireUser(req);
-  const input = parse(z.object({ orgId, inviteId: z.string().min(1).max(128) }), req.data);
+  const input = parse(z.object({ orgId, inviteId: orgId }), req.data);
   if (!canManageMembers(await getMember(input.orgId, user.uid))) {
     throw new HttpsError('permission-denied', 'רק מנהל ארגון יכול לבטל הזמנה');
   }
   const ref = db.doc(`orgs/${input.orgId}/invites/${input.inviteId}`);
-  const snap = await ref.get();
-  if (!snap.exists || snap.get('status') !== 'pending') throw new HttpsError('not-found', 'ההזמנה לא נמצאה');
-  await ref.update({ status: 'revoked', revokedBy: user.uid, revokedAt: FieldValue.serverTimestamp() });
-  await writeAudit(input.orgId, { action: 'invite.revoked', actorUid: user.uid, targetEmail: snap.get('email') });
+  // טרנזקציה: קבלה של ההזמנה באותו רגע לא תיראה כביטול
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('status') !== 'pending') throw new HttpsError('not-found', 'ההזמנה לא נמצאה');
+    tx.update(ref, { status: 'revoked', revokedBy: user.uid, revokedAt: FieldValue.serverTimestamp() });
+    writeAudit(input.orgId, { action: 'invite.revoked', actorUid: user.uid, targetEmail: snap.get('email') }, tx);
+  });
   return { ok: true };
 });
 
@@ -224,7 +230,7 @@ export const updateMember = onCall(callOpts(), async (req) => {
   const input = parse(
     z.object({
       orgId,
-      uid: z.string().min(1).max(128),
+      uid: orgId,
       role: z.enum(ORG_ROLES).nullish(),
       status: z.enum(['active', 'suspended']).nullish(),
     }),

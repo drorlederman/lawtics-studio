@@ -83,3 +83,15 @@ describe('redaction', () => {
     expect(findLeaks('סעיף 53 לחוק')).toEqual([]);
   });
 });
+
+import { addedWords } from '../src/documents/redact';
+
+describe('addedWords', () => {
+  const server = 'העורר [שם] הגיש ערר על החלטת בית המשפט מיום [תאריך לידה].';
+  it('allows deletions and redaction placeholders', () => {
+    expect(addedWords([server], 'העורר [שם] הגיש ערר על החלטת [פרט מזהה].')).toEqual([]);
+  });
+  it('blocks putting back names or new text', () => {
+    expect(addedWords([server], 'העורר משה כהן הגיש ערר')).toEqual(['משה', 'כהן']);
+  });
+});

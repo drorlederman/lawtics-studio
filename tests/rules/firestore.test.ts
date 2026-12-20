@@ -182,27 +182,41 @@ describe('מסמכים וטיוטות בתיק', () => {
     name: 'פרוטוקול.pdf',
     status: 'uploaded',
     uploadedBy: uid,
-    storagePath: `orgs/${path}/documents/p.pdf`,
+    storagePath: `orgs/${path}/documents/n1-p.pdf`,
   });
 
   it('עורך מעלה מסמך עם שדות תקינים', async () => {
-    await assertSucceeds(addDoc(collection(fs('editor'), `${casePath}/documents`), newDoc('editor')));
+    await assertSucceeds(setDoc(doc(collection(fs('editor'), `${casePath}/documents`), 'n1'), newDoc('editor')));
   });
 
   it('אי אפשר להתחזות למעלה אחר, לקבוע סטטוס עיבוד, או להפנות לתיק אחר', async () => {
     const col = collection(fs('editor'), `${casePath}/documents`);
-    await assertFails(addDoc(col, newDoc('partner')));
-    await assertFails(addDoc(col, { ...newDoc('editor'), status: 'processed' }));
-    await assertFails(addDoc(col, newDoc('editor', `${ORG}/cases/other`)));
+    await assertFails(setDoc(doc(col, 'n1'), newDoc('partner')));
+    await assertFails(setDoc(doc(col, 'n1'), { ...newDoc('editor'), status: 'processed' }));
+    await assertFails(setDoc(doc(col, 'n1'), newDoc('editor', `${ORG}/cases/other`)));
     // שדות שרת אסורים ביצירה
-    await assertFails(addDoc(col, { ...newDoc('editor'), textPath: `${ORG}/cases/other/generated/text/x.txt` }));
-    await assertFails(addDoc(col, { ...newDoc('editor'), summary: 'מזויף' }));
+    await assertFails(setDoc(doc(col, 'n1'), { ...newDoc('editor'), textPath: `${ORG}/cases/other/generated/text/x.txt` }));
+    await assertFails(setDoc(doc(col, 'n1'), { ...newDoc('editor'), summary: 'מזויף' }));
     // גרסה חדשה עם סיווג בירושה מותרת
-    await assertSucceeds(addDoc(col, { ...newDoc('editor'), versionOf: 'd1', version: 2, docType: 'בקשה', topics: ['x'] }));
+    await assertSucceeds(setDoc(doc(col, 'n1'), { ...newDoc('editor'), versionOf: 'd1', version: 2, docType: 'בקשה', topics: ['x'] }));
+  });
+
+  it('רשומת מסמך קשורה לקובץ שלה בלבד (אי אפשר להפנות כמה רשומות לאותו קובץ)', async () => {
+    const col = collection(fs('editor'), `${casePath}/documents`);
+    await assertFails(setDoc(doc(col, 'n2'), newDoc('editor')));
+  });
+
+  it('אחראי תיק שהורד בארגון לעורך מאבד את סמכות המחיקה', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), `orgs/${ORG}/members/partner`), { role: 'editor' });
+    });
+    await assertFails(deleteDoc(doc(fs('partner'), `${casePath}/documents/d1`)));
+    await assertFails(getDoc(doc(fs('partner'), `${casePath}/access/editor`)));
+    await assertSucceeds(getDoc(doc(fs('partner'), `${casePath}/documents/d1`)));
   });
 
   it('צופה לא מעלה מסמכים', async () => {
-    await assertFails(addDoc(collection(fs('viewer'), `${casePath}/documents`), newDoc('viewer')));
+    await assertFails(setDoc(doc(collection(fs('viewer'), `${casePath}/documents`), 'n1'), newDoc('viewer')));
   });
 
   it('תיקון סיווג ידני מותר לעורך, שינוי נתיב הקובץ לא', async () => {
@@ -344,5 +358,22 @@ describe('ספריות', () => {
     await assertFails(setDoc(doc(fs('admin'), 'globalLibrary/g1/content/text'), { text: 'x' }));
     await assertSucceeds(getDocs(collection(fs('stranger'), 'globalLibrary')));
     await assertFails(addDoc(collection(fs('admin'), 'globalLibrary'), { title: 'x' }));
+  });
+});
+
+describe('לקוחות', () => {
+  const client = (uid: string) => ({ name: 'לקוח', phone: '050', createdBy: uid });
+  it('שותף יוצר ומעדכן רק שדות מותרים', async () => {
+    const col = collection(fs('partner'), `orgs/${ORG}/clients`);
+    await assertSucceeds(setDoc(doc(col, 'c1'), client('partner')));
+    await assertFails(setDoc(doc(col, 'c2'), { ...client('partner'), isAdmin: true }));
+    await assertFails(setDoc(doc(col, 'c3'), { ...client('partner'), notes: 5 }));
+    await assertFails(setDoc(doc(col, 'c4'), client('editor')));
+    await assertSucceeds(updateDoc(doc(col, 'c1'), { phone: '051' }));
+    await assertFails(updateDoc(doc(col, 'c1'), { createdBy: 'x' }));
+    await assertFails(updateDoc(doc(col, 'c1'), { extra: 1 }));
+  });
+  it('עורך לא רואה ולא יוצר לקוחות', async () => {
+    await assertFails(setDoc(doc(collection(fs('editor'), `orgs/${ORG}/clients`), 'c5'), client('editor')));
   });
 });
