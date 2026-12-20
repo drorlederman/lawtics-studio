@@ -23,3 +23,4 @@ export { requestDraft, onDraftRequested, onDraftDeleted } from './drafting/draft
 export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from './drafting/style';
 export { requestEdit, onEditRequested, onEditDeleted } from './editing/edits';
 export { recordAccess } from './audit/access';
+export { adminListOrgs, adminGetOrg, adminUpdateOrg, adminSetMemberRole, adminFindUser, adminUpdateUser } from './admin/platform';

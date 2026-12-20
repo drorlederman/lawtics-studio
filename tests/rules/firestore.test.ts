@@ -15,7 +15,7 @@ import {
   serverTimestamp,
   deleteField,
 } from 'firebase/firestore';
-import { CASE, ORG, as, createEnv, noMfa, seed, verified } from './setup';
+import { CASE, ORG, OTHER_ORG, as, createEnv, noMfa, seed, verified } from './setup';
 
 let env: RulesTestEnvironment;
 
@@ -98,6 +98,23 @@ describe('ארגון וחברים', () => {
     await assertSucceeds(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { name: 'משרד חדש' }));
     await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { tracks: ['judicial'] }));
     await assertFails(updateDoc(doc(fs('partner'), `orgs/${ORG}`), { name: 'x' }));
+  });
+
+  it('השעיית ארגון ויומן מנהלי המערכת: שרת בלבד', async () => {
+    // מנהל ארגון לא יכול להחזיר לעצמו ארגון מושעה
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { status: 'active' }));
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}/members/suspended`), { status: 'active' }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'platformAudit/p1'), { action: 'org.updated', actorUid: 'x' });
+    });
+    const padmin = fs('partner', { ...verified('partner@example.com'), platformAdmin: true });
+    await assertFails(getDoc(doc(padmin, 'platformAudit/p1')));
+    await assertFails(getDocs(collection(padmin, 'platformAudit')));
+    await assertFails(getDoc(doc(fs('admin'), 'platformAudit/p1')));
+    await assertFails(addDoc(collection(padmin, 'platformAudit'), { action: 'fake' }));
+    await assertFails(deleteDoc(doc(padmin, 'platformAudit/p1')));
+    // מנהל מערכת לא מקבל גישה לתיק או לארגון בזכות ה-claim
+    await assertFails(getDoc(doc(padmin, `orgs/${OTHER_ORG}`)));
   });
 
   it('הזמנות ויומן פעולות: מנהל קורא, אף אחד לא כותב', async () => {

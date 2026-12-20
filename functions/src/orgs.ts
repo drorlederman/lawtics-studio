@@ -10,6 +10,7 @@ import {
   canManageMembers,
   normalizeEmail,
   wouldRemoveLastAdmin,
+  type Member,
   type OrgRole,
 } from './lib/roles';
 import { hashToken, newToken } from './lib/tokens';
@@ -202,8 +203,10 @@ export const acceptInvite = onCall(callOpts(), async (req) => {
       throw new HttpsError('permission-denied', 'ההזמנה נשלחה לכתובת מייל אחרת');
     }
     const memberRef = db.doc(`orgs/${data.orgId}/members/${user.uid}`);
-    const existing = await tx.get(memberRef);
+    const [existing, org] = await Promise.all([tx.get(memberRef), tx.get(db.doc(`orgs/${data.orgId}`))]);
     if (existing.exists) throw new HttpsError('already-exists', 'כבר חבר בארגון');
+    // ארגון מושעה לא מקבל חברים חדשים
+    if (org.get('status') === 'suspended') throw new HttpsError('failed-precondition', 'הארגון מושעה');
 
     tx.set(memberRef, {
       role: data.role,
@@ -242,7 +245,16 @@ export const updateMember = onCall(callOpts(), async (req) => {
 
   return db.runTransaction(async (tx) => {
     const ref = db.doc(`orgs/${input.orgId}/members/${input.uid}`);
-    const snap = await tx.get(ref);
+    // בדיקה חוזרת בתוך הטרנזקציה: השעיית ארגון שמתבצעת במקביל לא תתבטל בגלל בדיקה שעברה קודם
+    const [snap, meSnap, org] = await Promise.all([
+      tx.get(ref),
+      tx.get(db.doc(`orgs/${input.orgId}/members/${user.uid}`)),
+      tx.get(db.doc(`orgs/${input.orgId}`)),
+    ]);
+    if (org.get('status') === 'suspended') throw new HttpsError('failed-precondition', 'הארגון מושעה');
+    if (!canManageMembers(meSnap.exists ? (meSnap.data() as Member) : null)) {
+      throw new HttpsError('permission-denied', 'רק מנהל ארגון יכול לשנות תפקידים');
+    }
     if (!snap.exists) throw new HttpsError('not-found', 'המשתמש לא נמצא בארגון');
     const current = snap.data()!;
     const newRole: OrgRole = input.role ?? current.role;
@@ -255,7 +267,13 @@ export const updateMember = onCall(callOpts(), async (req) => {
       throw new HttpsError('failed-precondition', 'חייב להישאר לפחות מנהל ארגון פעיל אחד');
     }
 
-    tx.update(ref, { role: newRole, status: newStatus, updatedAt: FieldValue.serverTimestamp() });
+    tx.update(ref, {
+      role: newRole,
+      status: newStatus,
+      updatedAt: FieldValue.serverTimestamp(),
+      // החלטה ידנית של מנהל הארגון גוברת על ההשעיה האוטומטית של הארגון
+      ...(input.status ? { suspendedByOrg: FieldValue.delete() } : {}),
+    });
     if (newRole !== current.role) {
       writeAudit(input.orgId, {
         action: 'member.roleChanged',
