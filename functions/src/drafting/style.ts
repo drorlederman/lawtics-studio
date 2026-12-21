@@ -2,13 +2,13 @@ import { onDocumentCreated, onDocumentDeleted } from 'firebase-functions/v2/fire
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { getStorage } from 'firebase-admin/storage';
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { claude } from '../lib/claude';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
-import { DRAFT_MODEL, ENFORCE_APP_CHECK, REGION, VERTEX_REGION, isEmulator } from '../config';
+import { DRAFT_MODEL, ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
 import { db, FieldValue } from '../lib/firebase';
 import { requireUser } from '../lib/guard';
-import { claim, extract, PROCESS_OPTS, projectId } from '../documents/pipeline';
+import { claim, extract, PROCESS_OPTS } from '../documents/pipeline';
 import { trackModelUsage } from '../lib/usage';
 import { checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
@@ -97,7 +97,6 @@ export const onStyleSampleDeleted = onDocumentDeleted(
   },
 );
 
-let client: AnthropicVertex | null = null;
 
 /** בניית הפרופיל מכל המסמכים המעובדים של המשתמש */
 export const buildStyleProfile = onCall(
@@ -128,7 +127,7 @@ export const buildStyleProfile = onCall(
     if (isEmulator()) {
       profile = { summary: 'פרופיל אמולטור', structure: '', sentences: '', citations: '', tone: 'רשמי', phrases: [], avoid: [], excerpts: [] };
     } else {
-      if (!client) client = new AnthropicVertex({ projectId: projectId(), region: VERTEX_REGION.value() });
+      const client = await claude();
       const res = await client.messages.parse({
         model: DRAFT_MODEL.value(),
         max_tokens: 6000,

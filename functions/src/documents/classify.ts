@@ -1,7 +1,6 @@
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { claude } from '../lib/claude';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
-import { VERTEX_REGION } from '../config';
 import { withFastModel } from '../lib/models';
 
 /** כמה טקסט שולחים לסיווג. מספיק לזיהוי סוג, צדדים ותאריכים. */
@@ -23,12 +22,6 @@ export const classificationSchema = z.object({
     .describe('אירועים מתוארכים שמוזכרים במסמך, לציר הזמן של התיק'),
 });
 export type Classification = z.infer<typeof classificationSchema>;
-
-let client: AnthropicVertex | null = null;
-function anthropic(projectId: string) {
-  if (!client) client = new AnthropicVertex({ projectId, region: VERTEX_REGION.value() });
-  return client;
-}
 
 const SYSTEM = `אתה מסווג מסמכים משפטיים בתיק בעברית, במערכת ישראלית.
 קרא את טקסט המסמך (ייתכן שחולץ ב-OCR ויש בו שגיאות) והחזר את השדות המבוקשים.
@@ -61,7 +54,8 @@ export async function classify(
   input: { text: string; fileName: string; allowedTypes: string[] },
 ): Promise<Classification> {
   const text = input.text.slice(0, MAX_CLASSIFY_CHARS);
-  const res = await withFastModel((model) => anthropic(projectId).messages.parse({
+  const client = await claude();
+  const res = await withFastModel((model) => client.messages.parse({
     model,
     max_tokens: 4000,
     system: SYSTEM,

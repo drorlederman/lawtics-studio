@@ -91,7 +91,10 @@ export interface UsageReport {
   days: { day: string; costUsd: number; calls: number }[];
   limits: Limits;
   pricing: Pricing;
+  provider: LlmProvider;
 }
+
+export type LlmProvider = 'vertex' | 'anthropic';
 
 export const FEATURE_LABELS: Record<string, string> = {
   documents: 'עיבוד מסמכים (סריקה וסיווג)',
@@ -105,6 +108,7 @@ export const FEATURE_LABELS: Record<string, string> = {
 export const adminUsage = call<{ month?: string }, UsageReport>('adminUsage');
 export const adminSetLimits = call<Limits, { ok: true }>('adminSetLimits');
 export const adminSetPricing = call<Pricing, { ok: true }>('adminSetPricing');
+export const adminSetProvider = call<{ provider: LlmProvider }, { ok: true; provider: LlmProvider }>('adminSetProvider');
 
 export const fmtUsd = (n: number) =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n > 0 && n < 1 ? 4 : 2 })}`;

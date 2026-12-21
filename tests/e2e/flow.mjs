@@ -421,6 +421,17 @@ await rejects(call('adminFindUser', { email: 'admin@example.com' }, lawyerToken)
   await call('adminSetLimits', { globalMonthlyUsd: null, defaultOrgMonthlyUsd: null, defaultUserMonthlyUsd: null }, adminToken);
   assert.equal((await call('adminUsage', { month }, adminToken)).limits.globalMonthlyUsd, null);
   console.log('  ✓ דוח שימוש, תקרה לארגון ותקרה למערכת');
+
+  // ספק המודלים: ברירת מחדל Vertex, רק מנהל מערכת מחליף, ערך לא חוקי נדחה
+  assert.equal((await call('adminUsage', { month }, adminToken)).provider, 'vertex');
+  await rejects(call('adminSetProvider', { provider: 'anthropic' }, lateAdminToken), 'PERMISSION_DENIED', 'רק מנהל מערכת מחליף ספק');
+  await rejects(call('adminSetProvider', { provider: 'openai' }, adminToken), 'INVALID_ARGUMENT', 'ספק לא מוכר נדחה');
+  assert.equal((await call('adminSetProvider', { provider: 'vertex' }, adminToken)).provider, 'vertex');
+  const llm = await getFirestore().doc('platformSettings/llm').get();
+  assert.equal(llm.get('provider'), 'vertex');
+  const provAudit = await getFirestore().collection('platformAudit').where('action', '==', 'llm.provider.updated').get();
+  assert.ok(provAudit.size >= 1, 'החלפת ספק נרשמת ביומן');
+  console.log('  ✓ בחירת ספק המודלים');
 }
 
 console.log('\nכל הבדיקות עברו');

@@ -8,11 +8,13 @@ import {
   FEATURE_LABELS,
   adminSetLimits,
   adminSetPricing,
+  adminSetProvider,
   adminUpdateOrg,
   adminUsage,
   fmtNum,
   fmtUsd,
   type Limits,
+  type LlmProvider,
   type ModelPrice,
   type Pricing,
   type UsageReport,
@@ -47,6 +49,75 @@ function Meter({ used, limit }: { used: number; limit: number | null }) {
         {Math.round(pct)}% מתוך {fmtUsd(limit)}
       </span>
     </span>
+  );
+}
+
+const PROVIDERS: { value: LlmProvider; label: string; note: string }[] = [
+  {
+    value: 'vertex',
+    label: 'Google Cloud (Vertex AI), אזור אירופה',
+    note: 'ברירת המחדל. החיוב דרך חשבון Google Cloud, והנתונים מעובדים באירופה. כפוף למכסות של Google.',
+  },
+  {
+    value: 'anthropic',
+    label: 'Anthropic API ישירות',
+    note: 'החיוב דרך חשבון ב-Claude Console. דורש סוד ANTHROPIC_API_KEY ב-Secret Manager. העיבוד אינו מוגבל לאירופה.',
+  },
+];
+
+function ProviderForm({ provider, onSaved }: { provider: LlmProvider; onSaved: () => void }) {
+  const [value, setValue] = useState<LlmProvider>(provider);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg('');
+    setError('');
+    try {
+      await adminSetProvider({ provider: value });
+      setMsg('הספק עודכן. השינוי נכנס לתוקף תוך כ-15 שניות.');
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="provider-h">
+      <h2 id="provider-h">ספק המודלים</h2>
+      <form onSubmit={onSubmit}>
+        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="sr-only">ספק המודלים</legend>
+          {PROVIDERS.map((p) => (
+            <label key={p.value} className="source-row">
+              <input
+                type="radio"
+                name="provider"
+                value={p.value}
+                checked={value === p.value}
+                onChange={() => setValue(p.value)}
+              />
+              <span>
+                <strong>{p.label}</strong>
+                {provider === p.value && <span className="badge badge-ok" style={{ marginInlineStart: 8 }}>פעיל</span>}
+                <br />
+                <span className="muted small">{p.note}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <button className="btn" disabled={busy || value === provider} style={{ marginTop: 12 }}>
+          שמירה
+        </button>
+      </form>
+      {msg && <p className="success" role="status">{msg}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   );
 }
 
@@ -497,6 +568,7 @@ function Usage() {
             )}
           </section>
 
+          <ProviderForm key={r.provider} provider={r.provider} onSaved={reload} />
           <LimitsForm key={JSON.stringify(r.limits)} limits={r.limits} onSaved={reload} />
           <PricingForm key={JSON.stringify(r.pricing)} pricing={r.pricing} onSaved={reload} />
         </>

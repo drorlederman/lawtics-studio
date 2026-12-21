@@ -1,6 +1,6 @@
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { claude } from '../lib/claude';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { DRAFT_MODEL, VERTEX_REGION, isEmulator } from '../config';
+import { DRAFT_MODEL, isEmulator } from '../config';
 import type { Track } from '../lib/roles';
 import { trackModelUsage } from '../lib/usage';
 import { draftSchema, type Draft } from './schema';
@@ -70,7 +70,6 @@ export function userPrompt(i: DraftInput): string {
   return parts.join('\n\n');
 }
 
-let client: AnthropicVertex | null = null;
 
 /** טיוטה לדוגמה באמולטור, כדי לבדוק את הזרימה בלי קריאה ל-Vertex */
 function emulatorDraft(i: DraftInput): Draft {
@@ -93,7 +92,7 @@ function emulatorDraft(i: DraftInput): Draft {
 
 export async function writeDraft(projectId: string, input: DraftInput): Promise<Draft> {
   if (isEmulator()) return emulatorDraft(input);
-  if (!client) client = new AnthropicVertex({ projectId, region: VERTEX_REGION.value() });
+  const client = await claude();
   // טיוטה ארוכה: סטרימינג כדי לא להיתקע על זמן קצוב של בקשה
   const stream = client.messages.stream({
     model: DRAFT_MODEL.value(),
