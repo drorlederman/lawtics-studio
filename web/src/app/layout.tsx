@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Frank_Ruhl_Libre, Heebo } from 'next/font/google';
 import { AuthProvider } from '@/lib/auth';
+import { StorageNotice } from '@/components/StorageNotice';
 import './globals.css';
 
 const heebo = Heebo({ subsets: ['hebrew', 'latin'], variable: '--font-sans', display: 'swap' });
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="he" dir="rtl" className={`${heebo.variable} ${frank.variable}`}>
       <body>
         <AuthProvider>{children}</AuthProvider>
+        <StorageNotice />
       </body>
     </html>
   );
