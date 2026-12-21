@@ -311,9 +311,10 @@ service cloud.firestore {
           && (resource.data.authorUid == uid() || orgRole(orgId) == 'admin');
       }
 
+      // תבנית Word של הארגון: כל חבר קורא, כתיבה רק דרך הפונקציה setOrgTemplate (מנהל, עם בדיקת קלט ויומן)
       match /templates/{templateId} {
         allow read: if isActiveMember(orgId);
-        allow write: if isOrgAdmin(orgId);
+        allow write: if false;
       }
 
       // יומן פעולות: נכתב רק מהשרת, נקרא רק על ידי מנהל ארגון
