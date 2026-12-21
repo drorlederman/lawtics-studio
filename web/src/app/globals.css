@@ -625,3 +625,4 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 .storage-notice a { color: var(--gold-2); }
 .storage-notice .btn { min-height: 36px; padding: 0 14px; flex-shrink: 0; }
 @media (max-width: 640px) { .legal-top { padding: 12px 16px; } .storage-notice { flex-direction: column; align-items: stretch; } }
+.legal-foot { max-width: 880px; margin: 0 auto; padding: 0 24px 40px; }

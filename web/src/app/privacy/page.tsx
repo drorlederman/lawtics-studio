@@ -5,20 +5,21 @@ import { LegalPage } from '@/components/LegalPage';
 export const metadata: Metadata = { title: 'מדיניות פרטיות | Lawtics Studio' };
 
 /** כתובת לפניות פרטיות. ריק = הפניה דרך האתר הראשי */
-const PRIVACY_CONTACT = '';
+const PRIVACY_CONTACT = 'info@lawtics.co.il';
 
 export default function PrivacyPage() {
   return (
     <LegalPage title="מדיניות פרטיות" updated="21 בדצמבר 2026">
       <p className="legal-lead">
-        מדיניות זו מסבירה איזה מידע Lawtics Studio (&quot;המערכת&quot;, &quot;אנחנו&quot;) אוסף, למה, איפה הוא נשמר ומה הזכויות
+        מדיניות זו מסבירה איזה מידע Lawtics Studio (&quot;המערכת&quot;), שמופעלת על ידי לוטיקס בע&quot;מ (&quot;אנחנו&quot;), אוספת, למה, איפה הוא נשמר ומה הזכויות
         שלכם. היא נכתבה לפי חוק הגנת הפרטיות, התשמ&quot;א-1981, כולל תיקון 13, ותקנות אבטחת מידע.
       </p>
 
       <section>
         <h2>1. מי אחראי על המידע</h2>
+        <p>המערכת מופעלת על ידי לוטיקס בע&quot;מ.</p>
         <p>
-          <strong>מידע על חשבון המשתמש</strong> (שם, מייל, מספר טלפון לאימות דו-שלבי, שיוך לארגון): אנחנו אחראים עליו.
+          <strong>מידע על חשבון המשתמש</strong> (שם, מייל, מספר טלפון לאימות דו-שלבי, שיוך לארגון): לוטיקס בע&quot;מ אחראית עליו.
         </p>
         <p>
           <strong>תוכן התיקים</strong> (מסמכים, טיוטות, לקוחות ופרטי צדדים): הארגון שלכם, המשרד, היחידה או ערכאה, הוא בעל
