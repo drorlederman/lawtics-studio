@@ -1,5 +1,7 @@
 import { DocumentProcessorServiceClient } from '@google-cloud/documentai';
 import mammoth from 'mammoth';
+import WordExtractor from 'word-extractor';
+import heicConvert from 'heic-convert';
 import { PDFDocument } from 'pdf-lib';
 import { logger } from 'firebase-functions/v2';
 import { trackOcrPages } from '../lib/usage';
@@ -15,7 +17,7 @@ const OCR_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/
 export interface Extracted {
   text: string;
   pageCount?: number;
-  method: 'ocr' | 'docx' | 'text' | 'rtf' | 'none';
+  method: 'ocr' | 'docx' | 'doc' | 'text' | 'rtf' | 'none';
   note?: string;
 }
 
@@ -180,18 +182,49 @@ export function rtfToText(rtf: string): string {
     .trim();
 }
 
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const HEIC_TYPES = new Set(['image/heic', 'image/heif']);
+
+/** ‎.doc ישן (Word 97-2003). קבצים רבים בשם .doc הם בפועל docx או rtf, ולכן בודקים לפי התוכן */
+export async function docToText(content: Buffer): Promise<Extracted> {
+  if (content.subarray(0, 2).toString('latin1') === 'PK') {
+    const { value } = await mammoth.extractRawText({ buffer: content });
+    return { text: value, method: 'docx' };
+  }
+  if (content.subarray(0, 5).toString('latin1') === '{\\rtf') {
+    return { text: rtfToText(content.toString('latin1')), method: 'rtf' };
+  }
+  const doc = await new WordExtractor().extract(content);
+  const parts = [doc.getHeaders({ includeFooters: false }), doc.getBody(), doc.getFootnotes(), doc.getEndnotes()];
+  const text = parts
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join('\n\n')
+    .replace(/\r\n?/g, '\n');
+  return { text, method: 'doc' };
+}
+
+/** תמונת HEIC מאייפון: Document AI לא מקבל HEIC, ולכן ממירים ל-JPEG לפני הסריקה */
+export async function heicToJpeg(content: Buffer): Promise<Buffer> {
+  const out = await heicConvert({ buffer: new Uint8Array(content), format: 'JPEG', quality: 0.9 });
+  return Buffer.from(out);
+}
+
 export async function extractText(projectId: string, content: Buffer, contentType: string): Promise<Extracted> {
   if (contentType === 'application/pdf') {
     const { text, pageCount, note } = await ocrPdf(projectId, content);
     return { text, pageCount, method: 'ocr', ...(note ? { note } : {}) };
   }
   if (OCR_TYPES.has(contentType)) return { text: await ocr(projectId, content, contentType), pageCount: 1, method: 'ocr' };
-  if (contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+  if (HEIC_TYPES.has(contentType)) {
+    return { text: await ocr(projectId, await heicToJpeg(content), 'image/jpeg'), pageCount: 1, method: 'ocr' };
+  }
+  if (contentType === 'application/msword') return docToText(content);
+  if (contentType === DOCX) {
     const { value } = await mammoth.extractRawText({ buffer: content });
     return { text: value, method: 'docx' };
   }
   if (contentType === 'text/plain') return { text: content.toString('utf8'), method: 'text' };
   if (contentType === 'application/rtf') return { text: rtfToText(content.toString('latin1')), method: 'rtf' };
-  // ‎.doc ישן ו-HEIC: עדיין אין המרה בשרת
   return { text: '', method: 'none', note: 'unsupported-format' };
 }
