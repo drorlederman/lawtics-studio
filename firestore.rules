@@ -257,6 +257,11 @@ service cloud.firestore {
             || (canEditCase(orgId, caseId) && resource.data.createdBy == uid());
         }
 
+        // קטעי טקסט ווקטורים לחיפוש סמנטי: רק השרת קורא וכותב (החיפוש בודק הרשאה לכל תיק)
+        match /chunks/{chunkId} {
+          allow read, write: if false;
+        }
+
         // עריכות של קבצי Word: נוצרות ומתעדכנות רק מהשרת
         match /edits/{editId} {
           allow read: if hasCaseAccess(orgId, caseId);

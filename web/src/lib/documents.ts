@@ -265,3 +265,23 @@ export function groupVersions(docs: CaseDocument[]) {
     return { root, latest: sorted[0], older: sorted.slice(1) };
   });
 }
+
+export interface SemanticHit {
+  caseId: string;
+  caseTitle: string;
+  docId: string;
+  docTitle: string;
+  page?: number;
+  snippet: string;
+  score: number;
+}
+
+/** חיפוש לפי משמעות: בתיק אחד (caseId) או בכל התיקים שלי בארגון */
+export const semanticSearch = call<
+  { orgId: string; caseId?: string; query: string },
+  { results: SemanticHit[]; truncated: boolean; unindexed: number }
+>('semanticSearch');
+
+export const indexCase = call<{ orgId: string; caseId: string }, { indexed: number; remaining: number }>('indexCase', {
+  timeout: 540_000,
+});

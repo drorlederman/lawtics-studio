@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { useAuth } from '@/lib/auth';
+import { CrossCaseSearch } from '@/components/CrossCaseSearch';
 import { listMyCases } from '@/lib/cases';
 import { CASE_TYPE_LABELS, TRACK_LABELS, errorMessage, type CaseDoc, type Track } from '@/lib/types';
 
@@ -77,6 +78,8 @@ function CasesList() {
           )}
         </div>
       </header>
+
+      {currentOrg && (cases?.length ?? 0) > 0 && <CrossCaseSearch orgId={currentOrg.orgId} />}
 
       {tracks.length > 1 && (
         <div className="chips" role="group" aria-label="סינון לפי נתיב">
