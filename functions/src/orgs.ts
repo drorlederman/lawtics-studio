@@ -23,18 +23,26 @@ const callOpts = () => ({
 const orgId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const email = z.string().email().max(320);
 
-async function queueInviteEmail(to: string, orgName: string, link: string, role: OrgRole) {
-  // תואם לתוסף Trigger Email של Firebase (אוסף mail). בלי התוסף המייל לא נשלח,
-  // והמנהל מקבל את הקישור בתשובה ויכול לשלוח אותו בעצמו.
+async function queueInviteEmail(to: string, orgName: string, link: string, role: OrgRole, invitePath: string) {
+  // נשלח מהתור בפונקציה onMailQueued. בלי הגדרת SMTP המנהל מקבל את הקישור בתשובה ושולח בעצמו.
+  const org = escapeHtml(orgName);
+  const href = escapeHtml(link);
   await db.collection('mail').add({
     to,
+    invitePath,
+    createdAt: FieldValue.serverTimestamp(),
+    expireAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 3600 * 1000),
     message: {
       subject: `הזמנה להצטרף ל-${orgName} ב-Lawtics Studio`,
+      text: `הוזמנת להצטרף לארגון ${orgName} ב-Lawtics Studio בתפקיד ${roleLabel(role)}.\n\nלקבלת ההזמנה: ${link}\n\nהקישור בתוקף ${INVITE_TTL_DAYS} ימים. אם לא ציפית להזמנה הזו, אפשר להתעלם מהמייל.`,
       html:
-        `<div dir="rtl" style="font-family:Arial,sans-serif">` +
-        `<p>הוזמנת להצטרף לארגון <b>${escapeHtml(orgName)}</b> ב-Lawtics Studio בתפקיד ${roleLabel(role)}.</p>` +
-        `<p><a href="${link}">לקבלת ההזמנה</a></p>` +
-        `<p>הקישור בתוקף ${INVITE_TTL_DAYS} ימים.</p></div>`,
+        `<div dir="rtl" style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:24px;color:#0f172a">` +
+        `<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;padding:28px;border-top:4px solid #f59e0b">` +
+        `<div style="font-size:20px;font-weight:700;color:#1e3a8a;margin-bottom:16px">Lawtics Studio</div>` +
+        `<p style="font-size:16px;line-height:1.6;margin:0 0 12px">הוזמנת להצטרף לארגון <b>${org}</b> בתפקיד ${roleLabel(role)}.</p>` +
+        `<p style="margin:24px 0"><a href="${href}" style="background:#1e3a8a;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:700;display:inline-block">לקבלת ההזמנה</a></p>` +
+        `<p style="font-size:13px;color:#64748b;line-height:1.6;margin:0">הקישור בתוקף ${INVITE_TTL_DAYS} ימים ומיועד לך בלבד. ההרשמה כוללת אימות מייל ואימות דו-שלבי.<br>אם לא ציפית להזמנה הזו, אפשר להתעלם מהמייל.</p>` +
+        `</div></div>`,
     },
   });
 }
@@ -63,6 +71,7 @@ async function createInvite(params: {
     orgId: params.orgId,
     orgName: params.orgName,
     status: 'pending',
+    emailStatus: 'queued',
     tokenHash: hashToken(token),
     invitedBy: params.invitedBy,
     createdAt: FieldValue.serverTimestamp(),
@@ -70,7 +79,7 @@ async function createInvite(params: {
   });
   await batch.commit();
   const link = `${APP_URL.value()}/invite?token=${encodeURIComponent(token)}`;
-  await queueInviteEmail(params.email, params.orgName, link, params.role);
+  await queueInviteEmail(params.email, params.orgName, link, params.role, ref.path);
   return { inviteId: ref.id, link };
 }
 
