@@ -11,7 +11,7 @@ export function AuthCard({ title, subtitle, children }: { title: string; subtitl
   return (
     <div className="auth-split">
       <aside className="auth-brand" aria-label="על Lawtics Studio">
-        <Logo />
+        <Logo size="lg" />
         <div className="auth-brand-body">
           <p className="auth-tagline">ניסוח משפטי מדויק, בשפה שלך.</p>
           <p className="auth-lead">
