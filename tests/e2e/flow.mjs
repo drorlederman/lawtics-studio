@@ -8,6 +8,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import JSZip from 'jszip';
 
 const P = 'demo-lawtics';
 const AUTH = 'http://127.0.0.1:9099';
@@ -189,6 +190,28 @@ console.log('פרופיל סגנון');
   console.log('  ✓ הפרופיל נבנה ופרטי לבעליו');
 }
 
+console.log('תבנית Word של הארגון');
+{
+  const template = {
+    font: 'Arial', fontSize: 12, lineSpacing: 1.5, marginMm: 25, numbering: 'hebrew',
+    header: { lines: ['משרד בדיקה מעודכן', 'רחוב הבדיקה 1'], align: 'center', logo: null, rule: true },
+    footer: { text: 'חסוי', pageNumbers: true },
+  };
+  await rejects(call('setOrgTemplate', { orgId, template }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל ארגון משנה תבנית');
+  await rejects(call('setOrgTemplate', { orgId, template: { ...template, font: 'Comic Sans' } }, adminToken), 'INVALID_ARGUMENT', 'גופן לא מוכר נדחה');
+  const bad = { ...template, header: { ...template.header, logo: { data: Buffer.from('<svg/>').toString('base64'), contentType: 'image/png', widthMm: 30 } } };
+  await rejects(call('setOrgTemplate', { orgId, template: bad }, adminToken), 'INVALID_ARGUMENT', 'לוגו שאינו תמונה נדחה');
+  const prev = await call('previewOrgTemplate', { orgId, template }, adminToken);
+  assert.equal(Buffer.from(prev.base64, 'base64').subarray(0, 2).toString(), 'PK');
+  await call('setOrgTemplate', { orgId, template }, adminToken);
+  const saved = await getFirestore().doc(`orgs/${orgId}/templates/default`).get();
+  assert.equal(saved.get('template.font'), 'Arial');
+  const tAudit = await getFirestore().collection(`orgs/${orgId}/audit`).where('action', '==', 'template.updated').get();
+  assert.ok(tAudit.size >= 1);
+  await rejects(call('previewOrgTemplate', { orgId, template }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל ארגון מפיק תצוגה מקדימה');
+  console.log('  ✓ תבנית נשמרה, נרשמה ביומן, ותצוגה מקדימה מחזירה קובץ Word');
+}
+
 let draftIdForBudget;
 console.log('ניסוח');
 {
@@ -203,7 +226,11 @@ console.log('ניסוח');
   assert.equal(d.status, 'ready', JSON.stringify(d));
   const [exists] = await getStorage().bucket().file(d.docxPath).exists();
   assert.ok(exists);
-  console.log('  ✓ טיוטה נוצרה וקובץ Word נשמר');
+  const [docxBuf] = await getStorage().bucket().file(d.docxPath).download();
+  const tZip = await JSZip.loadAsync(docxBuf);
+  const headers = await Promise.all(Object.keys(tZip.files).filter((n) => /^word\/header\d*\.xml$/.test(n)).map((n) => tZip.file(n).async('string')));
+  assert.ok(headers.join('').includes('משרד בדיקה מעודכן'), 'הטיוטה נבנתה לפי תבנית הארגון');
+  console.log('  ✓ טיוטה נוצרה וקובץ Word נשמר, לפי תבנית הארגון');
   const law = await getFirestore().collection(`orgs/${orgId}/cases/${caseId}/caselaw`).get();
   assert.equal(law.size, 1);
   console.log('  ✓ ההפניות נשמרו בלשונית פסיקה');
@@ -244,7 +271,6 @@ console.log('ניסוח');
   assert.equal(e.applied, 1, JSON.stringify(e));
   assert.equal(e.comments, 1);
   const [edited] = await getStorage().bucket().file(e.outputPath).download();
-  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(edited);
   const docXml = await zip.file('word/document.xml').async('string');
   assert.ok(docXml.includes('<w:ins ') && docXml.includes('<w:commentReference'));

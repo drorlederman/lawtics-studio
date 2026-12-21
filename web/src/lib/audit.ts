@@ -51,6 +51,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   'draft.downloaded': 'הורדת טיוטה',
   'edit.requested': 'בקשת עריכה',
   'edit.downloaded': 'הורדת עריכה',
+  'template.updated': 'עדכון תבנית מסמכים',
 };
 
 export const AUDIT_GROUPS: Record<string, string[]> = {

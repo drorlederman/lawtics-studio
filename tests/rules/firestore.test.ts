@@ -147,6 +147,20 @@ describe('ארגון וחברים', () => {
     await assertFails(setDoc(doc(fs('admin'), `orgs/${ORG}/auditThrottle/x`), { at: 1 }));
     await assertFails(addDoc(collection(fs('admin'), 'mail'), { to: 'a@b.c' }));
   });
+
+  it('תבנית Word: חבר פעיל קורא, אף אחד לא כותב מהלקוח (רק דרך הפונקציה)', async () => {
+    await assertSucceeds(getDoc(doc(fs('viewer'), `orgs/${ORG}/templates/default`)));
+    await assertSucceeds(getDoc(doc(fs('admin'), `orgs/${ORG}/templates/default`)));
+    await assertFails(getDoc(doc(fs('suspended'), `orgs/${ORG}/templates/default`)));
+    await assertFails(getDoc(doc(fs('stranger'), `orgs/${ORG}/templates/default`)));
+    await assertFails(setDoc(doc(fs('admin'), `orgs/${ORG}/templates/default`), { template: { font: 'Arial' } }));
+    await assertFails(setDoc(doc(fs('editor'), `orgs/${ORG}/templates/default`), { template: {} }));
+    await assertFails(deleteDoc(doc(fs('admin'), `orgs/${ORG}/templates/default`)));
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}/templates/default`), { 'template.font': 'Arial' }));
+    await assertFails(getDoc(doc(fs('viewer', noMfa('viewer@example.com')), `orgs/${ORG}/templates/default`)));
+    await assertSucceeds(getDocs(collection(fs('viewer'), `orgs/${ORG}/templates`)));
+    await assertFails(getDocs(collection(fs('stranger'), `orgs/${ORG}/templates`)));
+  });
 });
 
 describe('תיקים: חומות סיניות', () => {

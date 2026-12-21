@@ -10,6 +10,7 @@ import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { writeDraft, type DraftInput } from './agent';
 import { buildDocx } from './docx';
+import { getOrgTemplate } from './template';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
@@ -190,7 +191,7 @@ export const onDraftRequested = onDocumentCreated(
       await getStorage()
         .bucket()
         .file(docxPath)
-        .save(await buildDocx(draft), {
+        .save(await buildDocx(draft, await getOrgTemplate(orgId)), {
           contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           resumable: false,
         });
