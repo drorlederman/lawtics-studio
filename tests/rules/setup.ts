@@ -100,6 +100,8 @@ export async function seed(env: RulesTestEnvironment) {
     await setDoc(doc(db, `orgs/${ORG}/cases/${CASE}/drafts/dr1`), { createdBy: 'editor', title: 'ערר' });
     await setDoc(doc(db, `orgs/${ORG}/cases/${CASE}/edits/ed1`), { createdBy: 'editor', status: 'ready' });
     await setDoc(doc(db, `orgs/${ORG}/cases/${CASE}/edits/ed2`), { createdBy: 'partner', status: 'ready' });
+    await setDoc(doc(db, `orgs/${ORG}/cases/${CASE}/booklets/bk1`), { createdBy: 'editor', title: 'נספחים', pageCount: 3 });
+    await setDoc(doc(db, `orgs/${ORG}/cases/${CASE}/booklets/bk2`), { createdBy: 'partner', title: 'נספחים', pageCount: 3 });
     await setDoc(doc(db, `orgs/${ORG}/audit/e1`), { action: 'case.created', actorUid: 'partner' });
     await setDoc(doc(db, `orgs/${ORG}/invites/i1`), { email: 'new@example.com', tokenHash: 'x', status: 'pending' });
     await setDoc(doc(db, `orgs/${ORG}/library/l1`), { authorUid: 'editor', title: 'דוגמה' });

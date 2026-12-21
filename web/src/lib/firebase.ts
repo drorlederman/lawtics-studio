@@ -64,9 +64,9 @@ export function firebase(): Services {
 }
 
 /** קריאה לפונקציית שרת עם טיפוסים */
-export function call<Req, Res>(name: string) {
+export function call<Req, Res>(name: string, opts?: { timeout?: number }) {
   return async (data: Req): Promise<Res> => {
-    const fn = httpsCallable<Req, Res>(firebase().functions, name);
+    const fn = httpsCallable<Req, Res>(firebase().functions, name, opts);
     const res = await fn(data);
     return res.data;
   };

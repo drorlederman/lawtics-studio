@@ -23,7 +23,9 @@ export type AuditAction =
   | 'draft.downloaded'
   | 'edit.requested'
   | 'edit.downloaded'
-  | 'template.updated';
+  | 'template.updated'
+  | 'booklet.created'
+  | 'booklet.downloaded';
 
 export interface AuditEvent {
   action: AuditAction;
