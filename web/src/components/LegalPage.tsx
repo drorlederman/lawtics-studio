@@ -21,6 +21,12 @@ export function LegalPage({ title, updated, children }: { title: string; updated
         <p className="muted small">עודכן לאחרונה: {updated}</p>
         {children}
       </main>
+      <footer className="legal-foot muted small">
+        © {new Date().getFullYear()} לוטיקס בע&quot;מ ·{' '}
+        <a href="mailto:info@lawtics.co.il" dir="ltr">
+          info@lawtics.co.il
+        </a>
+      </footer>
     </div>
   );
 }
