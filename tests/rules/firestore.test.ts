@@ -122,6 +122,12 @@ describe('ארגון וחברים', () => {
     await assertFails(setDoc(doc(padmin, 'platformSettings/limits'), { globalMonthlyUsd: 1 }));
     await assertFails(getDoc(doc(padmin, 'platformSettings/pricing')));
     await assertFails(setDoc(doc(padmin, 'platformSettings/pricing'), { ocrPer1000Pages: 0 }));
+    // ספק המודלים: שרת בלבד
+    await assertFails(getDoc(doc(padmin, 'platformSettings/llm')));
+    await assertFails(setDoc(doc(padmin, 'platformSettings/llm'), { provider: 'anthropic' }));
+    await assertFails(setDoc(doc(fs('admin'), 'platformSettings/llm'), { provider: 'anthropic' }));
+    await assertFails(getDoc(doc(fs('admin'), 'platformSettings/llm')));
+    await assertFails(getDoc(doc(fs('editor'), 'platformSettings/llm')));
     await assertFails(setDoc(doc(fs('editor'), 'usage/2026-12/users/editor'), { costUsd: 0 }));
     await assertFails(updateDoc(doc(padmin, 'usage/2026-12'), { costUsd: 0 }));
     await assertFails(getDocs(collection(fs('editor'), 'usage/2026-12/users')));

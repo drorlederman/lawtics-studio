@@ -1,8 +1,8 @@
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { claude } from '../lib/claude';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
 import { trackModelUsage } from '../lib/usage';
-import { REDACT_MODEL, VERTEX_REGION, isEmulator } from '../config';
+import { REDACT_MODEL, isEmulator } from '../config';
 
 /**
  * השחרת פרטים מזהים לפני פרסום בספרייה הכללית.
@@ -82,7 +82,6 @@ const SYSTEM = `אתה מסייע בהשחרת מסמכים משפטיים בע�
 אין להשחיר: שמות שופטים בפסקי דין שפורסמו, שמות בתי משפט, חוקים, פסקי דין מצוטטים, גופים ציבוריים (משטרת ישראל, מדינת ישראל), ותאריכי הליכים.
 אם אינך בטוח, השחר.`;
 
-let client: AnthropicVertex | null = null;
 const CHUNK = 30_000;
 
 function escapeRe(s: string) {
@@ -112,7 +111,7 @@ export function redactShort(s: string, entities: Redacted['entities']): string {
 export async function redact(projectId: string, text: string): Promise<Redacted> {
   const first = regexRedact(text);
   if (isEmulator()) return { ...first, entities: [] };
-  if (!client) client = new AnthropicVertex({ projectId, region: VERTEX_REGION.value() });
+  const client = await claude();
 
   const entities: Array<{ text: string; kind: Kind }> = [];
   for (let i = 0; i < first.text.length; i += CHUNK) {

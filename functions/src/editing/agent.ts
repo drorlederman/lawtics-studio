@@ -1,7 +1,7 @@
-import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
+import { claude } from '../lib/claude';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
-import { DRAFT_MODEL, VERTEX_REGION, isEmulator } from '../config';
+import { DRAFT_MODEL, isEmulator } from '../config';
 import { trackModelUsage } from '../lib/usage';
 import type { Track } from '../lib/roles';
 
@@ -86,11 +86,10 @@ function emulatorPlan(i: EditInput): EditPlan {
   };
 }
 
-let client: AnthropicVertex | null = null;
 
 export async function planEdits(projectId: string, input: EditInput): Promise<EditPlan> {
   if (isEmulator()) return emulatorPlan(input);
-  if (!client) client = new AnthropicVertex({ projectId, region: VERTEX_REGION.value() });
+  const client = await claude();
   const stream = client.messages.stream({
     model: DRAFT_MODEL.value(),
     max_tokens: 24_000,

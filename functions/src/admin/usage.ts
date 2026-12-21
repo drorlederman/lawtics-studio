@@ -1,10 +1,12 @@
-import { onCall } from 'firebase-functions/v2/https';
+import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { logger } from 'firebase-functions/v2';
 import { getAuth } from 'firebase-admin/auth';
 import { z } from 'zod';
 import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
 import { db, FieldValue } from '../lib/firebase';
 import { parse } from '../lib/guard';
 import { DEFAULT_PRICING, clearPricingCache, getLimits, getPricing, monthKey } from '../lib/usage';
+import { clearProviderCache, getProvider, verifyAnthropicKey } from '../lib/claude';
 import { platformAudit, requirePlatformAdmin } from './platform';
 
 const callOpts = () => ({ region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() });
@@ -29,7 +31,7 @@ export const adminUsage = onCall(callOpts(), async (req) => {
   const { month: m } = parse(z.object({ month: month.optional() }), req.data ?? {});
   const key = m ?? monthKey();
   const root = db.doc(`usage/${key}`);
-  const [total, orgs, users, days, limits, pricing, orgDocs] = await Promise.all([
+  const [total, orgs, users, days, limits, pricing, orgDocs, provider] = await Promise.all([
     root.get(),
     root.collection('orgs').get(),
     root.collection('users').orderBy('costUsd', 'desc').limit(100).get(),
@@ -37,6 +39,7 @@ export const adminUsage = onCall(callOpts(), async (req) => {
     getLimits(),
     getPricing(),
     db.collection('orgs').select('name', 'monthlyBudgetUsd').get(),
+    getProvider(),
   ]);
 
   const orgInfo = new Map(orgDocs.docs.map((o) => [o.id, { name: String(o.get('name') ?? ''), budget: o.get('monthlyBudgetUsd') }]));
@@ -82,6 +85,7 @@ export const adminUsage = onCall(callOpts(), async (req) => {
     limits,
     pricing,
     defaultPricing: DEFAULT_PRICING,
+    provider,
   };
 });
 
@@ -126,4 +130,29 @@ export const adminSetPricing = onCall(callOpts(), async (req) => {
   clearPricingCache();
   await platformAudit({ action: 'pricing.updated', actorUid: user.uid });
   return { ok: true };
+});
+
+/** בחירת ספק המודלים: Vertex AI (ברירת מחדל) או ה-API של Anthropic */
+export const adminSetProvider = onCall(callOpts(), async (req) => {
+  const user = await requirePlatformAdmin(req);
+  const { provider } = parse(z.object({ provider: z.enum(['vertex', 'anthropic']) }), req.data);
+  if (provider === 'anthropic' && !isEmulator()) {
+    try {
+      await verifyAnthropicKey();
+    } catch (e) {
+      logger.warn('anthropic key check failed', { error: e instanceof Error ? e.message : String(e) });
+      throw new HttpsError(
+        'failed-precondition',
+        'לא ניתן לקרוא את המפתח ANTHROPIC_API_KEY מ-Secret Manager. ודאו שהסוד קיים ושלחשבון השירות של הפונקציות יש הרשאת Secret Manager Secret Accessor.',
+      );
+    }
+  }
+  const ref = db.doc('platformSettings/llm');
+  await db.runTransaction(async (tx) => {
+    const prev = (await tx.get(ref)).get('provider') ?? 'vertex';
+    tx.set(ref, { provider, updatedAt: FieldValue.serverTimestamp(), updatedBy: user.uid });
+    platformAudit({ action: 'llm.provider.updated', actorUid: user.uid, from: prev, to: provider }, tx);
+  });
+  clearProviderCache();
+  return { ok: true, provider };
 });

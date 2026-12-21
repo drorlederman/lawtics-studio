@@ -25,4 +25,4 @@ export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from '.
 export { requestEdit, onEditRequested, onEditDeleted } from './editing/edits';
 export { recordAccess } from './audit/access';
 export { adminListOrgs, adminGetOrg, adminUpdateOrg, adminSetMemberRole, adminFindUser, adminUpdateUser } from './admin/platform';
-export { adminUsage, adminSetLimits, adminSetPricing } from './admin/usage';
+export { adminUsage, adminSetLimits, adminSetPricing, adminSetProvider } from './admin/usage';
