@@ -16,10 +16,18 @@ const updateMember = call<
   { ok: true }
 >('updateMember');
 
+const EMAIL_STATUS: Record<string, string> = {
+  queued: 'בשליחה',
+  sent: 'נשלח',
+  failed: 'השליחה נכשלה, העבירו את הקישור ידנית',
+  'not-configured': 'לא נשלח (שליחת מיילים לא הוגדרה)',
+};
+
 interface Invite {
   id: string;
   email: string;
   role: OrgRole;
+  emailStatus?: 'queued' | 'sent' | 'failed' | 'not-configured';
 }
 
 const ROLES = Object.keys(ORG_ROLE_LABELS) as OrgRole[];
@@ -50,7 +58,7 @@ function Members() {
       .then(([m, i]) => {
         if (!alive) return;
         setMembers(m.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<Member, 'uid'>) })));
-        setInvites(i.docs.map((d) => ({ id: d.id, email: d.get('email'), role: d.get('role') })));
+        setInvites(i.docs.map((d) => ({ id: d.id, email: d.get('email'), role: d.get('role'), emailStatus: d.get('emailStatus') })));
       })
       .catch((e) => alive && setError(errorMessage(e)));
     return () => {
@@ -133,7 +141,7 @@ function Members() {
         </form>
         {link && (
           <p className="success" role="status">
-            ההזמנה נוצרה. אם לא הוגדרה שליחת מיילים, שלחו את הקישור בעצמכם:{' '}
+            ההזמנה נוצרה ונשלחת במייל. אם בטבלה למטה מופיע &quot;לא נשלח&quot;, העבירו את הקישור בעצמכם:{' '}
             <span className="secret">{link}</span>
           </p>
         )}
@@ -145,6 +153,7 @@ function Members() {
                 <tr>
                   <th>הזמנה ממתינה</th>
                   <th>תפקיד</th>
+                  <th>מייל</th>
                   <th />
                 </tr>
               </thead>
@@ -153,6 +162,9 @@ function Members() {
                   <tr key={i.id}>
                     <td dir="ltr" style={{ textAlign: 'right' }}>{i.email}</td>
                     <td data-label="תפקיד">{ORG_ROLE_LABELS[i.role]}</td>
+                    <td data-label="מייל" className={i.emailStatus === 'failed' ? 'error-text' : 'muted'}>
+                      {EMAIL_STATUS[i.emailStatus ?? ''] ?? '—'}
+                    </td>
                     <td>
                       <button className="link-btn" onClick={() => void onRevoke(i.id)}>
                         ביטול

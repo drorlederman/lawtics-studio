@@ -122,6 +122,21 @@ console.log('  ✓ ארגון נוצר');
 const inv = await call('inviteMember', { orgId, email: 'Lawyer@Example.com', role: 'editor' }, adminToken);
 const inviteToken = new URL(inv.link).searchParams.get('token');
 console.log('  ✓ הזמנה נוצרה');
+{
+  // באמולטור אין SMTP: ההזמנה מסומנת "לא נשלח", וגוף המייל (עם הטוקן) נמחק מהתור
+  const invRef = getFirestore().doc(`orgs/${orgId}/invites/${inv.inviteId}`);
+  let st;
+  for (let i = 0; i < 30 && st !== 'not-configured'; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    st = (await invRef.get()).get('emailStatus');
+  }
+  assert.equal(st, 'not-configured');
+  const queued = await getFirestore().collection('mail').where('invitePath', '==', invRef.path).get();
+  assert.equal(queued.size, 1);
+  assert.equal(queued.docs[0].get('message'), undefined);
+  assert.equal(queued.docs[0].get('delivery.state'), 'not-configured');
+  console.log('  ✓ תור המייל: סטטוס שליחה בהזמנה, והקישור לא נשאר בתור');
+}
 
 const lawyerUid = await signupWithMfa('lawyer@example.com');
 const lawyerToken = await login('lawyer@example.com');

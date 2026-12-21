@@ -3,6 +3,7 @@ import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { logger } from 'firebase-functions/v2';
 import { VERTEX_REGION } from '../config';
 import { db } from './firebase';
+import { readSecret } from './secrets';
 
 /**
  * לקוח Claude משותף. הספק נבחר במסך הניהול (platformSettings/llm), בלי פריסה מחדש:
@@ -34,23 +35,6 @@ export async function getProvider(): Promise<Provider> {
 
 export function clearProviderCache() {
   providerCache = null;
-}
-
-/** קריאת סוד מ-Secret Manager עם הטוקן של חשבון השירות של הפונקציה */
-async function readSecret(name: string): Promise<string> {
-  const tokenRes = await fetch(
-    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-    { headers: { 'Metadata-Flavor': 'Google' } },
-  );
-  if (!tokenRes.ok) throw new Error(`metadata token ${tokenRes.status}`);
-  const { access_token } = (await tokenRes.json()) as { access_token: string };
-  const res = await fetch(
-    `https://secretmanager.googleapis.com/v1/projects/${projectId()}/secrets/${name}/versions/latest:access`,
-    { headers: { authorization: `Bearer ${access_token}` } },
-  );
-  if (!res.ok) throw new Error(`secret ${name} not readable (${res.status}). Create it and grant Secret Accessor to the functions service account.`);
-  const body = (await res.json()) as { payload?: { data?: string } };
-  return Buffer.from(body.payload?.data ?? '', 'base64').toString('utf8').trim();
 }
 
 /** בדיקה שהמפתח קיים ונגיש לפני שמחליפים ספק, כדי לא להפיל את כל העיבוד */

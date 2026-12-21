@@ -29,3 +29,4 @@ export { recordAccess } from './audit/access';
 export { adminListOrgs, adminGetOrg, adminUpdateOrg, adminSetMemberRole, adminFindUser, adminUpdateUser } from './admin/platform';
 export { adminUsage, adminSetLimits, adminSetPricing, adminSetProvider } from './admin/usage';
 export { buildAnnexBooklet, onBookletDeleted } from './annex/booklet';
+export { onMailQueued } from './mail/send';
