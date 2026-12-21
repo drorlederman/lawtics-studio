@@ -656,3 +656,6 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
   .protocol-row { grid-template-columns: auto 1fr; }
   .protocol-text { grid-column: 1 / -1; }
 }
+
+/* בחירת סוג חיפוש */
+.case-search .seg { display: flex; gap: 4px; flex-wrap: wrap; }

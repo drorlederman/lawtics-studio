@@ -328,6 +328,12 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertSucceeds(deleteDoc(doc(fs('partner'), `${casePath}/booklets/bk2`)));
   });
 
+  it('קטעי חיפוש סמנטי: אין גישה מהלקוח, גם לאחראי התיק', async () => {
+    await assertFails(getDoc(doc(fs('partner'), `${casePath}/chunks/d1_0`)));
+    await assertFails(getDocs(collection(fs('viewer'), `${casePath}/chunks`)));
+    await assertFails(setDoc(doc(fs('editor'), `${casePath}/chunks/d1_0`), { docId: 'd1', text: 'x' }));
+  });
+
   it('פסיקה בתיק: עורך מוסיף ומאמת, צופה רק קורא', async () => {
     const col = collection(fs('editor'), `${casePath}/caselaw`);
     const manual = { citation: 'ע"פ 1234/20 פלוני נ\' מדינת ישראל', kind: 'case', source: 'manual', createdBy: 'editor' };

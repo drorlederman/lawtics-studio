@@ -13,6 +13,7 @@ import { ExtractError } from './extract';
 import { errorDetail } from '../lib/models';
 import { mergeClassification, type DocFields } from './merge';
 import { looksLikeProtocol, parseProtocol } from './protocol';
+import { deleteChunks, indexDocument } from './semantic';
 
 import { PROCESS_OPTS } from './pipeline';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
@@ -84,6 +85,19 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
       await bucket.file(protocolPath).delete({ ignoreNotFound: true });
     }
     await docRef.update(update);
+
+    // חיפוש סמנטי: כשל באינדוקס לא מפיל את המסמך; אפשר להשלים אותו אחר כך מהחיפוש
+    const casePath = `orgs/${orgId}/cases/${caseId}`;
+    try {
+      if (ex.text.trim()) await indexDocument(casePath, docId, ex.text);
+      else {
+        await deleteChunks(casePath, docId);
+        await docRef.update({ indexedAt: FieldValue.delete(), indexedChunks: FieldValue.delete() });
+      }
+    } catch (err) {
+      logger.error('semantic indexing failed', { orgId, caseId, docId, err: String(err) });
+      await docRef.update({ indexedAt: FieldValue.delete() }).catch(() => undefined);
+    }
   } catch (err) {
     logger.error('document processing failed', { orgId, caseId, docId, err: String(err) });
     // פרטי השגיאה נשארים ביומן השרת; למשתמשים מוצג קוד כללי
@@ -197,5 +211,6 @@ export const onDocumentRemoved = onDocumentDeleted(
       .bucket()
       .file(`orgs/${orgId}/cases/${caseId}/generated/protocol/${docId}.json`)
       .delete({ ignoreNotFound: true });
+    await deleteChunks(`orgs/${orgId}/cases/${caseId}`, docId);
   },
 );

@@ -59,6 +59,8 @@ export const DEFAULT_PRICING: Pricing = {
   models: {
     'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    // $0.025 ל-1M תווים, בערך $0.1 ל-1M טוקנים (4 תווים לטוקן)
+    'text-multilingual-embedding-002': { input: 0.1, output: 0, cacheRead: 0, cacheWrite: 0 },
   },
   ocrPer1000Pages: 1.5,
 };

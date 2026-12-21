@@ -9,6 +9,7 @@ export {
 export { createCase, shareCase, unshareCase } from './cases';
 export { onDocumentRemoved, onDocumentUploaded, reprocessDocument } from './documents/process';
 export { searchCase } from './documents/search';
+export { semanticSearch, indexCase } from './documents/semantic';
 export {
   onPersonalExampleCreated,
   onOrgExampleCreated,

@@ -402,6 +402,35 @@ console.log('פענוח פרוטוקול');
   await call('recordAccess', { orgId, caseId, action: 'protocol.viewed', targetId: 'proto1' }, adminToken);
   console.log('  ✓ פרוטוקול פוענח לדוברים, עדים ועמודים, וצפייה נרשמת ביומן');
 
+  // חיפוש סמנטי: המסמך אונדקס בעיבוד (וקטור מדומה באמולטור)
+  assert.ok(d.indexedChunks > 0, 'המסמך אונדקס לחיפוש');
+  const inCase = await call('semanticSearch', { orgId, caseId, query: 'רכב לבן' }, lawyerToken);
+  assert.equal(inCase.results[0]?.docId, 'proto1', JSON.stringify(inCase));
+  assert.equal(inCase.results[0]?.page, 1);
+  // תיק שלא שותף עם העורך, עם אותו טקסט
+  const { caseId: hidden } = await call('createCase', { orgId, title: 'תיק סודי', track: 'private', caseType: 'legal' }, adminToken);
+  const hPath = `orgs/${orgId}/cases/${hidden}/documents/sec1-s.txt`;
+  await getStorage().bucket().file(hPath).save('ראיתי רכב לבן חונה ליד הבית', { contentType: 'text/plain' });
+  await getFirestore().doc(`orgs/${orgId}/cases/${hidden}/documents/sec1`).set({ name: 's.txt', storagePath: hPath, contentType: 'text/plain', size: 30, status: 'uploaded', uploadedBy: adminUid });
+  let hd = {};
+  for (let i = 0; i < 40 && !hd.indexedAt; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    hd = (await getFirestore().doc(`orgs/${orgId}/cases/${hidden}/documents/sec1`).get()).data() ?? {};
+  }
+  assert.ok(hd.indexedAt, 'מסמך התיק הסודי אונדקס');
+  const lawyerAll = await call('semanticSearch', { orgId, query: 'רכב לבן' }, lawyerToken);
+  assert.ok(lawyerAll.results.some((r) => r.caseId === caseId));
+  assert.ok(!lawyerAll.results.some((r) => r.caseId === hidden), 'חיפוש בכל התיקים לא חוצה חומה סינית');
+  const adminAll = await call('semanticSearch', { orgId, query: 'רכב לבן' }, adminToken);
+  assert.ok(adminAll.results.some((r) => r.caseId === hidden));
+  await rejects(call('semanticSearch', { orgId, caseId: hidden, query: 'רכב' }, lawyerToken), 'PERMISSION_DENIED', 'חיפוש סמנטי בתיק שלא שותף נחסם');
+  await rejects(call('indexCase', { orgId, caseId: hidden }, lawyerToken), 'PERMISSION_DENIED', 'הכנה לחיפוש בתיק שלא שותף נחסמת');
+  const idx = await call('indexCase', { orgId, caseId }, lawyerToken);
+  assert.equal(typeof idx.remaining, 'number');
+  const searchedAudit = await getFirestore().collection(`orgs/${orgId}/audit`).where('action', '==', 'case.searched').where('actorUid', '==', lawyerUid).get();
+  assert.ok(searchedAudit.docs.some((a) => Array.isArray(a.get('details.cases')) && !a.get('details.cases').includes(hidden)), 'היומן מתעד אילו תיקים נסרקו');
+  console.log('  ✓ חיפוש לפי משמעות בתיק ובכל התיקים, רק בתיקים ששותפו');
+
   await getFirestore().doc(`${casePath}/documents/proto1`).delete();
   let gone = false;
   for (let i = 0; i < 20 && !gone; i++) {
@@ -409,6 +438,11 @@ console.log('פענוח פרוטוקול');
     gone = !(await getStorage().bucket().file(d.protocol.path).exists())[0];
   }
   assert.ok(gone, 'מחיקת המסמך מוחקת את הפרוטוקול המפוענח');
+  for (let i = 0; i < 20; i++) {
+    if ((await getFirestore().collection(`${casePath}/chunks`).where('docId', '==', 'proto1').get()).empty) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert.ok((await getFirestore().collection(`${casePath}/chunks`).where('docId', '==', 'proto1').get()).empty, 'מחיקת מסמך מוחקת את קטעי החיפוש');
   console.log('  ✓ מחיקת המסמך מוחקת את הפרוטוקול המפוענח');
 }
 
