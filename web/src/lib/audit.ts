@@ -3,7 +3,7 @@
 import { collection, getDocs, limit, orderBy, query, startAfter, where, type QueryDocumentSnapshot, type Timestamp } from 'firebase/firestore';
 import { call, firebase } from './firebase';
 
-export type AccessAction = 'case.viewed' | 'document.downloaded' | 'draft.viewed' | 'draft.downloaded' | 'edit.downloaded' | 'booklet.downloaded';
+export type AccessAction = 'case.viewed' | 'document.downloaded' | 'draft.viewed' | 'draft.downloaded' | 'edit.downloaded' | 'booklet.downloaded' | 'protocol.viewed';
 
 const recordAccessFn = call<{ orgId: string; caseId: string; action: AccessAction; targetId?: string }, { ok: true }>('recordAccess');
 
@@ -54,11 +54,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   'template.updated': 'עדכון תבנית מסמכים',
   'booklet.created': 'הפקת חוברת נספחים',
   'booklet.downloaded': 'הורדת חוברת נספחים',
+  'protocol.viewed': 'צפייה בפרוטוקול',
 };
 
 export const AUDIT_GROUPS: Record<string, string[]> = {
   'הרשאות ומשתמשים': ['org.created', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared'],
-  'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded'],
+  'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded', 'protocol.viewed'],
   'יצירה': ['case.created', 'document.uploaded', 'draft.requested', 'edit.requested', 'booklet.created', 'library.contributed'],
 };
 

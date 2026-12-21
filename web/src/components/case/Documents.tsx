@@ -16,6 +16,7 @@ import {
   watchDocuments,
   type CaseDocument,
 } from '@/lib/documents';
+import { ProtocolView } from './ProtocolView';
 import { errorMessage, type CaseDoc } from '@/lib/types';
 import { CaseSearch } from './CaseSearch';
 
@@ -157,6 +158,7 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
   const [editing, setEditing] = useState<CaseDocument | null>(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [protocolOpen, setProtocolOpen] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const versionInput = useRef<HTMLInputElement>(null);
@@ -416,6 +418,13 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                 {d.status === 'ready' && d.extraction?.method === 'none' && (
                   <p className="muted small">לא ניתן לחלץ טקסט מסוג קובץ זה. מומלץ להעלות PDF או DOCX.</p>
                 )}
+                {d.protocol && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    פרוטוקול מפוענח: {d.protocol.pages} עמודים, {d.protocol.segments} קטעים
+                    {d.protocol.witnesses.length ? ` · עדים: ${d.protocol.witnesses.slice(0, 4).join(', ')}${d.protocol.witnesses.length > 4 ? '…' : ''}` : ''}
+                  </p>
+                )}
+                {d.protocol && protocolOpen === d.id && <ProtocolView orgId={c.orgId} caseId={c.id} d={d} />}
                 {d.topics && d.topics.length > 0 && (
                   <div className="doc-topics">
                     {d.topics.map((t) => (
@@ -457,6 +466,20 @@ export function Documents({ c, onEdit }: { c: CaseDoc; onEdit?: (docId: string) 
                 {canEdit && onEdit && (d.contentType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || /\.docx$/i.test(d.name)) && (
                   <button className="btn btn-secondary btn-sm" onClick={() => onEdit(d.id)}>
                     עריכה
+                  </button>
+                )}
+                {d.protocol && (
+                  <button className="btn btn-secondary btn-sm" aria-expanded={protocolOpen === d.id} onClick={() => setProtocolOpen(protocolOpen === d.id ? null : d.id)}>
+                    {protocolOpen === d.id ? 'סגירת פרוטוקול' : 'פרוטוקול'}
+                  </button>
+                )}
+                {canEdit && d.status === 'ready' && !d.protocol && d.docType === 'פרוטוקול' && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    title="סריקה מחדש של המסמך כדי לזהות דוברים, עמודים ושורות"
+                    onClick={() => void onReprocess(d)}
+                  >
+                    פענוח פרוטוקול
                   </button>
                 )}
                 {canEdit && d.status === 'failed' && (

@@ -46,7 +46,7 @@ export const searchCase = onCall(
         let text = '';
         if (typeof data.textPath === 'string' && data.textPath.startsWith(`${casePath}/generated/text/`)) {
           try {
-            [text] = (await bucket.file(data.textPath).download()).map((b) => b.toString('utf8'));
+            [text] = (await bucket.file(data.textPath).download()).map((b) => b.toString('utf8').replace(/\f/g, '\n'));
           } catch {
             text = '';
           }

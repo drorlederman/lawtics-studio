@@ -168,7 +168,7 @@ class Writer {
     const font = bold ? this.fonts.bold : this.fonts.regular;
     const lines: string[] = [];
     // שורות נשברות לפני הניקוי: בגופן אין תו LF, ו-clean היה הופך אותו לרווח
-    for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+    for (const raw of text.replace(/\r\n?|\f/g, '\n').split('\n')) {
       const para = clean(raw, this.fonts.chars);
       const words = para.split(/ +/).filter(Boolean);
       if (!words.length) {

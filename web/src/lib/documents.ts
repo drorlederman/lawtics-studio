@@ -41,6 +41,16 @@ export interface CaseDocument {
   classificationError?: string;
   extraction?: { method: string; chars: number; note?: string };
   manualOverride?: boolean;
+  /** פרוטוקול שפוענח לדוברים, עמודים ושורות */
+  protocol?: {
+    path: string;
+    pages: number;
+    segments: number;
+    speakers: { name: string; count: number }[];
+    witnesses: string[];
+    printedPages: boolean;
+    lineNumbers: 'printed' | 'counted';
+  };
   versionOf?: string; // מזהה המסמך הראשון בשרשרת הגרסאות
   version?: number;
 }

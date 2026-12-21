@@ -12,6 +12,7 @@ import { claim, extract, runClassify } from './pipeline';
 import { ExtractError } from './extract';
 import { errorDetail } from '../lib/models';
 import { mergeClassification, type DocFields } from './merge';
+import { looksLikeProtocol, parseProtocol } from './protocol';
 
 import { PROCESS_OPTS } from './pipeline';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
@@ -62,6 +63,25 @@ export async function processDocument(orgId: string, caseId: string, docId: stri
         logger.error('classification failed', { orgId, caseId, docId, err: String(err) });
         update.classificationError = errorDetail(err);
       }
+    }
+    // פרוטוקול: חלוקה לדוברים ולעמודים/שורות, לציטוט מדויק בניסוח ובתצוגה
+    const protocolPath = `orgs/${orgId}/cases/${caseId}/generated/protocol/${docId}.json`;
+    const docType = (update.docType as string | undefined) ?? ((await docRef.get()).get('docType') as string | undefined);
+    const parsed = ex.text.trim() && looksLikeProtocol(ex.text, docType) ? parseProtocol(ex.text) : null;
+    if (parsed && parsed.segments.length >= 3) {
+      await bucket.file(protocolPath).save(JSON.stringify(parsed), { contentType: 'application/json', resumable: false });
+      update.protocol = {
+        path: protocolPath,
+        pages: parsed.pages,
+        segments: parsed.segments.length,
+        speakers: parsed.speakers.slice(0, 15),
+        witnesses: parsed.witnesses.slice(0, 30),
+        printedPages: parsed.printedPages,
+        lineNumbers: parsed.lineNumbers,
+      };
+    } else {
+      update.protocol = FieldValue.delete();
+      await bucket.file(protocolPath).delete({ ignoreNotFound: true });
     }
     await docRef.update(update);
   } catch (err) {
@@ -172,6 +192,10 @@ export const onDocumentRemoved = onDocumentDeleted(
     await getStorage()
       .bucket()
       .file(`orgs/${orgId}/cases/${caseId}/generated/text/${docId}.txt`)
+      .delete({ ignoreNotFound: true });
+    await getStorage()
+      .bucket()
+      .file(`orgs/${orgId}/cases/${caseId}/generated/protocol/${docId}.json`)
       .delete({ ignoreNotFound: true });
   },
 );

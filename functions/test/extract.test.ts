@@ -35,3 +35,19 @@ describe('heicToJpeg', () => {
     await expect(heicToJpeg(Buffer.from('not an image'))).rejects.toThrow();
   });
 });
+
+describe('גבולות עמודים ב-OCR', () => {
+  it('טקסט כל עמוד לפי העוגנים, ועמוד שנכשל נשאר ריק', async () => {
+    const { pageTexts, joinPages } = await import('../src/documents/extract');
+    const doc = {
+      text: 'עמוד ראשון\nעמוד שני\n',
+      pages: [
+        { layout: { textAnchor: { textSegments: [{ startIndex: 0, endIndex: 11 }] } } },
+        { layout: { textAnchor: { textSegments: [{ startIndex: '11', endIndex: '20' }] } } },
+      ],
+    };
+    expect(pageTexts(doc)).toEqual(['עמוד ראשון\n', 'עמוד שני\n']);
+    expect(pageTexts({ text: 'בלי עמודים' })).toEqual(['בלי עמודים']);
+    expect(joinPages(3, new Map([[0, 'א'], [2, 'ג']]))).toBe('א\f\fג');
+  });
+});
