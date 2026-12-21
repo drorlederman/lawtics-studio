@@ -50,11 +50,15 @@ GOOGLE_CLOUD_PROJECT=lawtics-studio node scripts/configure-auth.mjs
 
 ## 6. גיבוי
 
+מדיניות הפרטיות מתחייבת לגיבוי יומי שנשמר 14 יום. הבדיקה וההגדרה בסקריפט אחד, ב-Cloud Shell בחשבון בעלים:
+
 ```bash
-gcloud firestore backups schedules create --database='(default)' --recurrence=daily --retention=14d --project=lawtics-studio-prod
+bash scripts/backup-drill.sh lawtics-studio
 ```
 
-ומפעילים Object Versioning על ה-bucket של Storage.
+הסקריפט יוצר תזמון גיבוי אם אין, מפעיל Object Versioning על ה-bucket, ומשחזר את הגיבוי האחרון למסד זמני כדי לוודא שהשחזור עובד (ספירות בלבד, בלי תוכן). המסד הזמני נמחק בסוף. מומלץ להריץ פעם ברבעון.
+
+שחזור אמיתי אחרי תקלה: `gcloud firestore databases restore --source-backup=<backup> --destination-database=<db חדש>`, ואחר כך מעבירים את האפליקציה למסד החדש או מעתיקים ממנו את הרשומות הנדרשות.
 
 ## CORS ל-Storage
 
