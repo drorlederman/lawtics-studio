@@ -13,12 +13,13 @@ import { Sharing } from '@/components/case/Sharing';
 import { Timeline } from '@/components/case/Timeline';
 import { Drafting } from '@/components/case/Drafting';
 import { CaseLawTab } from '@/components/case/CaseLawTab';
+import { Booklets } from '@/components/case/Booklets';
 import { useAuth } from '@/lib/auth';
 import { getCase } from '@/lib/cases';
 import { firebase } from '@/lib/firebase';
 import { CASE_ROLE_LABELS, CASE_TYPE_LABELS, TRACK_LABELS, errorMessage, type CaseDoc } from '@/lib/types';
 
-type Tab = 'documents' | 'drafts' | 'editing' | 'caselaw' | 'timeline' | 'details' | 'sharing';
+type Tab = 'documents' | 'drafts' | 'editing' | 'annexes' | 'caselaw' | 'timeline' | 'details' | 'sharing';
 
 function CaseView() {
   const params = useSearchParams();
@@ -79,6 +80,7 @@ function CaseView() {
     { id: 'documents', label: 'מסמכים' },
     { id: 'drafts', label: 'ניסוח' },
     { id: 'editing', label: 'עריכה' },
+    { id: 'annexes', label: 'נספחים' },
     { id: 'caselaw', label: 'פסיקה' },
     { id: 'timeline', label: 'ציר זמן' },
     { id: 'details', label: 'פרטים ומועדים' },
@@ -147,6 +149,7 @@ function CaseView() {
           />
         )}
         {tab === 'editing' && <Editing key={srcParam ?? ''} c={c} initialSource={srcParam} />}
+        {tab === 'annexes' && <Booklets c={c} />}
         {tab === 'caselaw' && <CaseLawTab c={c} />}
         {tab === 'timeline' && <Timeline c={c} />}
         {tab === 'details' && <CaseDetails c={c} clientName={clientName} onChange={(p) => setC({ ...c, ...p })} />}

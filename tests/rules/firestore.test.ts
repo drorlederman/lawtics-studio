@@ -264,6 +264,13 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertSucceeds(getDoc(doc(fs('partner'), `${casePath}/documents/d1`)));
   });
 
+  it('גודל קובץ ברשומת מסמך: מספר שלם חיובי עד 100MB', async () => {
+    for (const size of [0, -5, 1.5, '10', 200 * 1024 * 1024]) {
+      await assertFails(setDoc(doc(fs('editor'), `${casePath}/documents/sz1`), { ...newDoc('editor'), storagePath: `${casePath}/documents/sz1-a.pdf`, size }));
+    }
+    await assertSucceeds(setDoc(doc(fs('editor'), `${casePath}/documents/sz1`), { ...newDoc('editor'), storagePath: `${casePath}/documents/sz1-a.pdf`, size: 1234 }));
+  });
+
   it('צופה לא מעלה מסמכים', async () => {
     await assertFails(setDoc(doc(collection(fs('viewer'), `${casePath}/documents`), 'n1'), newDoc('viewer')));
   });
@@ -300,6 +307,25 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertFails(getDoc(doc(fs('suspended'), `${casePath}/edits/ed1`)));
     await assertSucceeds(deleteDoc(doc(fs('editor'), `${casePath}/edits/ed1`)));
     await assertSucceeds(deleteDoc(doc(fs('partner'), `${casePath}/edits/ed2`)));
+  });
+
+  it('חוברות נספחים: השרת יוצר, חברי התיק קוראים, היוצר או אחראי התיק מוחקים', async () => {
+    await assertFails(addDoc(collection(fs('editor'), `${casePath}/booklets`), { createdBy: 'editor', storagePath: 'x.pdf' }));
+    await assertFails(setDoc(doc(fs('partner'), `${casePath}/booklets/bk9`), { createdBy: 'partner' }));
+    await assertSucceeds(getDoc(doc(fs('viewer'), `${casePath}/booklets/bk1`)));
+    await assertSucceeds(getDocs(collection(fs('viewer'), `${casePath}/booklets`)));
+    await assertFails(getDoc(doc(fs('outsider'), `${casePath}/booklets/bk1`)));
+    await assertFails(getDoc(doc(fs('admin'), `${casePath}/booklets/bk1`)));
+    await assertFails(getDoc(doc(fs('suspended'), `${casePath}/booklets/bk1`)));
+    await assertFails(updateDoc(doc(fs('editor'), `${casePath}/booklets/bk1`), { storagePath: 'orgs/other/x.pdf' }));
+    await assertFails(deleteDoc(doc(fs('viewer'), `${casePath}/booklets/bk1`)));
+    await assertFails(deleteDoc(doc(fs('editor'), `${casePath}/booklets/bk2`)));
+    await assertFails(deleteDoc(doc(fs('admin'), `${casePath}/booklets/bk1`)));
+    await assertFails(getDocs(collection(fs('outsider'), `${casePath}/booklets`)));
+    await assertFails(getDocs(collection(fs('admin'), `${casePath}/booklets`)));
+    await assertFails(getDoc(doc(fs('viewer', noMfa('viewer@example.com')), `${casePath}/booklets/bk1`)));
+    await assertSucceeds(deleteDoc(doc(fs('editor'), `${casePath}/booklets/bk1`)));
+    await assertSucceeds(deleteDoc(doc(fs('partner'), `${casePath}/booklets/bk2`)));
   });
 
   it('פסיקה בתיק: עורך מוסיף ומאמת, צופה רק קורא', async () => {

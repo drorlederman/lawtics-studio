@@ -627,3 +627,15 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
 @media (max-width: 640px) { .legal-top { padding: 12px 16px; } .storage-notice { flex-direction: column; align-items: stretch; } }
 .legal-foot { max-width: 880px; margin: 0 auto; padding: 0 24px 40px; }
 .template-logo { max-height: 64px; max-width: 240px; border: 1px solid var(--line); border-radius: 8px; padding: 6px; background: #fff; }
+
+/* חוברת נספחים */
+.annex-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.annex-row { display: grid; grid-template-columns: 72px 1fr auto auto; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg, #f8fafc); border-radius: 8px; }
+.annex-row input { min-width: 0; }
+.annex-label { white-space: nowrap; }
+.annex-actions { display: flex; gap: 4px; }
+.annex-src { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .annex-row { grid-template-columns: 64px 1fr; }
+  .annex-meta, .annex-actions { grid-column: 2; }
+}

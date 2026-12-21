@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 
 const P = 'demo-lawtics';
 const AUTH = 'http://127.0.0.1:9099';
@@ -302,6 +303,76 @@ console.log('ניסוח');
   }
   assert.ok(!still);
   console.log('  ✓ מחיקת עריכה מוחקת את הקובץ');
+}
+
+console.log('חוברת נספחים');
+{
+  const casePath = `orgs/${orgId}/cases/${caseId}`;
+  const src = await PDFDocument.create();
+  src.addPage([595, 842]);
+  src.addPage([595, 842]);
+  const pdfPath = `${casePath}/documents/annex-a.pdf`;
+  await getStorage().bucket().file(pdfPath).save(Buffer.from(await src.save()), { contentType: 'application/pdf' });
+  const txtPath = `${casePath}/generated/text/annexB.txt`;
+  await getStorage().bucket().file(txtPath).save('מכתב התראה (בדיקה) מיום 1.1.2026', { contentType: 'text/plain' });
+  await getStorage().bucket().file(`${casePath}/documents/annex-b.docx`).save('x');
+  // רשומות "מוכנות" בלי לעבור עיבוד
+  await getFirestore().doc(`${casePath}/documents/annexA`).set({ name: 'a.pdf', storagePath: pdfPath, contentType: 'application/pdf', size: 1000, status: 'ready', uploadedBy: adminUid });
+  await getFirestore().doc(`${casePath}/documents/annexB`).set({
+    name: 'b.docx', storagePath: `${casePath}/documents/annex-b.docx`, textPath: txtPath, size: 10, status: 'ready', uploadedBy: adminUid,
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  // טריגר העיבוד רץ גם על הרשומות האלה; מחכים שיסיים ומחזירים אותן למצב "מוכן"
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const snaps = await Promise.all(['annexA', 'annexB'].map((d) => getFirestore().doc(`${casePath}/documents/${d}`).get()));
+    if (snaps.every((x) => x.get('processedAt') || x.get('processingError'))) break;
+  }
+  for (const d of ['annexA', 'annexB']) await getFirestore().doc(`${casePath}/documents/${d}`).update({ status: 'ready', textPath: d === 'annexB' ? txtPath : FieldValue.delete() });
+  const items = [{ docId: 'annexA', title: 'כתב אישום' }, { docId: 'annexB', title: 'מכתב התראה' }];
+
+  const { caseId: otherCase } = await call('createCase', { orgId, title: 'תיק אחר', track: 'private', caseType: 'legal' }, adminToken);
+  await rejects(call('buildAnnexBooklet', { orgId, caseId: otherCase, title: 'x', items }, lawyerToken), 'PERMISSION_DENIED', 'בלי שיתוף בתיק אין הפקת חוברת');
+  await rejects(call('buildAnnexBooklet', { orgId, caseId: otherCase, title: 'x', items }, adminToken), 'NOT_FOUND', 'מסמך מתיק אחר לא נמצא');
+
+  await rejects(
+    call('buildAnnexBooklet', { orgId, caseId, title: 'x', items: [items[0], items[0]] }, lawyerToken),
+    'INVALID_ARGUMENT',
+    'אותו מסמך פעמיים נדחה',
+  );
+  await getFirestore().doc(`${casePath}/documents/annexC`).set({ name: 'c.pdf', storagePath: pdfPath.replace('annex-a', 'annexC-c'), contentType: 'application/pdf', size: 1, status: 'uploaded', uploadedBy: adminUid });
+  await rejects(
+    call('buildAnnexBooklet', { orgId, caseId, title: 'x', items: [{ docId: 'annexC', title: 'c' }] }, lawyerToken),
+    'FAILED_PRECONDITION',
+    'מסמך שלא עובד נדחה',
+  );
+  await getFirestore().doc(`${casePath}/documents/annexD`).set({ name: 'd.pdf', storagePath: `orgs/${orgId}/cases/${otherCase}/documents/x.pdf`, contentType: 'application/pdf', size: 1, status: 'ready', uploadedBy: adminUid });
+  await rejects(
+    call('buildAnnexBooklet', { orgId, caseId, title: 'x', items: [{ docId: 'annexD', title: 'd' }] }, lawyerToken),
+    'FAILED_PRECONDITION',
+    'נתיב קובץ מחוץ לתיק נדחה',
+  );
+
+  const res = await call('buildAnnexBooklet', { orgId, caseId, title: 'נספחים לבקשה', numbering: 'hebrew', items }, lawyerToken);
+  // שער + תוכן + (מפריד + 2) + (מפריד + 1)
+  assert.equal(res.pageCount, 7);
+  const b = (await getFirestore().doc(`${casePath}/booklets/${res.bookletId}`).get()).data();
+  assert.deepEqual(b.items.map((i) => [i.label, i.startPage]), [['נספח א', 3], ['נספח ב', 6]]);
+  assert.equal(b.createdBy, lawyerUid);
+  const [pdfBuf] = await getStorage().bucket().file(b.storagePath).download();
+  assert.equal((await PDFDocument.load(pdfBuf)).getPageCount(), 7);
+  const audit = await getFirestore().collection(`orgs/${orgId}/audit`).where('action', '==', 'booklet.created').get();
+  assert.equal(audit.size, 1);
+  console.log('  ✓ חוברת עם שער, תוכן עניינים ומספור נשמרה ונרשמה ביומן');
+
+  await getFirestore().doc(`${casePath}/booklets/${res.bookletId}`).delete();
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    [gone] = await getStorage().bucket().file(b.storagePath).exists().then(([e]) => [!e]);
+  }
+  assert.ok(gone, 'מחיקת החוברת מוחקת את הקובץ');
+  console.log('  ✓ מחיקת חוברת מוחקת את הקובץ');
 }
 
 console.log('ספריית דוגמאות');
