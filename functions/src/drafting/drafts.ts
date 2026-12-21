@@ -17,6 +17,7 @@ import { requireQuota } from '../lib/quota';
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
+import { protocolForPrompt, type Protocol } from '../documents/protocol';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -96,6 +97,14 @@ export const requestDraft = onCall(
   },
 );
 
+async function readProtocol(path: string): Promise<string> {
+  try {
+    return protocolForPrompt(JSON.parse(await readText(path)) as Protocol);
+  } catch {
+    return '';
+  }
+}
+
 async function readText(path: string): Promise<string> {
   try {
     const [buf] = await getStorage().bucket().file(path).download();
@@ -153,7 +162,10 @@ export const onDraftRequested = onDocumentCreated(
       for (const docId of req.sourceDocIds) {
         const d = await db.doc(`${casePath}/documents/${docId}`).get();
         if (!d.exists) continue;
-        const text = await readText(`${casePath}/generated/text/${docId}.txt`);
+        // פרוטוקול מפוענח: כל קטע עם עמוד, שורה ודובר, כדי שהטיוטה תצטט במדויק
+        const proto = d.get('protocol.path') as string | undefined;
+        const protoText = proto === `${casePath}/generated/protocol/${docId}.json` ? await readProtocol(proto) : '';
+        const text = protoText || (await readText(`${casePath}/generated/text/${docId}.txt`)).replace(/\f/g, '\n');
         if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text, target: docId === req.targetDocId });
       }
 

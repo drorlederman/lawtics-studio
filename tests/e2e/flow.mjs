@@ -375,6 +375,43 @@ console.log('חוברת נספחים');
   console.log('  ✓ מחיקת חוברת מוחקת את הקובץ');
 }
 
+console.log('פענוח פרוטוקול');
+{
+  const casePath = `orgs/${orgId}/cases/${caseId}`;
+  // פרוטוקול פיקטיבי, שני עמודים מופרדים בתו \f
+  const text = [
+    'פרוטוקול\nב"כ המאשימה: נבקש לשמוע את העד.\nב"כ הנאשם: אין התנגדות.\nהעד ישראל בדיקה, לאחר שהוזהר כחוק משיב בחקירה ראשית:\nש. מה ראית?\nת. ראיתי רכב לבן.',
+    'חקירה נגדית\nש. כמה רחוק היית?\nת. עשרה מטרים.\nכב\' השופטת: תודה.',
+  ].join('\f');
+  const path = `${casePath}/documents/proto1-p.txt`;
+  await getStorage().bucket().file(path).save(text, { contentType: 'text/plain' });
+  await getFirestore().doc(`${casePath}/documents/proto1`).set({ name: 'p.txt', storagePath: path, contentType: 'text/plain', size: text.length, status: 'uploaded', uploadedBy: adminUid });
+  let d = {};
+  for (let i = 0; i < 40 && d.status !== 'ready' && d.status !== 'failed'; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    d = (await getFirestore().doc(`${casePath}/documents/proto1`).get()).data() ?? {};
+  }
+  assert.equal(d.status, 'ready', JSON.stringify(d));
+  assert.ok(d.protocol, 'הפרוטוקול פוענח');
+  assert.deepEqual(d.protocol.witnesses, ['ישראל בדיקה']);
+  const [json] = await getStorage().bucket().file(d.protocol.path).download();
+  const p = JSON.parse(json.toString('utf8'));
+  const cross = p.segments.find((s) => s.text.startsWith('כמה רחוק'));
+  assert.equal(cross.page, 2);
+  assert.equal(cross.exam, 'חקירה נגדית');
+  await call('recordAccess', { orgId, caseId, action: 'protocol.viewed', targetId: 'proto1' }, adminToken);
+  console.log('  ✓ פרוטוקול פוענח לדוברים, עדים ועמודים, וצפייה נרשמת ביומן');
+
+  await getFirestore().doc(`${casePath}/documents/proto1`).delete();
+  let gone = false;
+  for (let i = 0; i < 20 && !gone; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    gone = !(await getStorage().bucket().file(d.protocol.path).exists())[0];
+  }
+  assert.ok(gone, 'מחיקת המסמך מוחקת את הפרוטוקול המפוענח');
+  console.log('  ✓ מחיקת המסמך מוחקת את הפרוטוקול המפוענח');
+}
+
 console.log('ספריית דוגמאות');
 {
   // העלאה ישירה (כמו מהלקוח), ואז העיבוד בשרת

@@ -17,6 +17,7 @@ const ACCESS: Record<string, { action: AuditAction; coll: string | null }> = {
   'draft.downloaded': { action: 'draft.downloaded', coll: 'drafts' },
   'edit.downloaded': { action: 'edit.downloaded', coll: 'edits' },
   'booklet.downloaded': { action: 'booklet.downloaded', coll: 'booklets' },
+  'protocol.viewed': { action: 'protocol.viewed', coll: 'documents' },
 };
 
 /** צפייה חוזרת באותו דבר בתוך החלון הזה נרשמת פעם אחת. הורדות נרשמות תמיד. */

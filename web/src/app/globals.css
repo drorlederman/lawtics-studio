@@ -639,3 +639,20 @@ fieldset.field legend { padding: 0 6px; font-weight: 600; }
   .annex-row { grid-template-columns: 64px 1fr; }
   .annex-meta, .annex-actions { grid-column: 2; }
 }
+
+/* פרוטוקול מפוענח */
+.protocol { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+.protocol-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.protocol-filters select, .protocol-filters input { flex: 1 1 160px; min-width: 0; }
+.protocol-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 520px; overflow: auto; }
+.protocol-head { font-weight: 700; color: #1e3a8a; margin: 10px 0 4px; }
+.protocol-row { display: grid; grid-template-columns: 92px auto 1fr auto; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 6px; }
+.protocol-row:hover { background: #f8fafc; }
+.protocol-cite { color: #64748b; font-size: 0.85em; white-space: nowrap; }
+.protocol-who { font-weight: 600; white-space: nowrap; }
+.seg-question .protocol-who { color: #2563eb; }
+.seg-decision .protocol-row { background: #fffbeb; }
+@media (max-width: 640px) {
+  .protocol-row { grid-template-columns: auto 1fr; }
+  .protocol-text { grid-column: 1 / -1; }
+}

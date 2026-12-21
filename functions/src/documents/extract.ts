@@ -51,7 +51,22 @@ async function ocrProcessor(projectId: string): Promise<string> {
   return processorName;
 }
 
-async function ocr(projectId: string, content: Buffer, mimeType: string): Promise<string> {
+type DocAiDocument = { text?: string | null; pages?: Array<{ layout?: { textAnchor?: { textSegments?: Array<{ startIndex?: unknown; endIndex?: unknown }> | null } | null } | null }> | null };
+
+/** הטקסט של כל עמוד לפי העוגנים של Document AI, כדי לשמור גבולות עמודים (לציטוט מפרוטוקולים) */
+export function pageTexts(doc: DocAiDocument | null | undefined): string[] {
+  const text = doc?.text ?? '';
+  const pages = doc?.pages ?? [];
+  if (!pages.length) return [text];
+  return pages.map((p) =>
+    (p.layout?.textAnchor?.textSegments ?? []).map((seg) => text.slice(Number(seg.startIndex ?? 0), Number(seg.endIndex ?? 0))).join(''),
+  );
+}
+
+/** תו מפריד בין עמודים בטקסט שנשמר */
+export const PAGE_BREAK = '\f';
+
+async function ocr(projectId: string, content: Buffer, mimeType: string): Promise<string[]> {
   const name = await ocrProcessor(projectId);
   const [res] = await docai().processDocument({
     name,
@@ -60,7 +75,7 @@ async function ocr(projectId: string, content: Buffer, mimeType: string): Promis
     processOptions: { ocrConfig: { hints: { languageHints: ['he', 'en'] } } },
   });
   await trackOcrPages(res.document?.pages?.length ?? 1);
-  return res.document?.text ?? '';
+  return pageTexts(res.document as DocAiDocument);
 }
 
 /** כמה חלקים נסרקים במקביל (Document AI מאפשר כמה בקשות סינכרוניות בו-זמנית) */
@@ -96,25 +111,37 @@ async function chunkBytes(src: PDFDocument, idx: number[]): Promise<Buffer> {
   return Buffer.from(await chunk.save());
 }
 
+type RangeResult = { pages: Map<number, string>; failed: number[] };
+
 /** סריקת טווח עמודים; אם החלק גדול מדי או נדחה, מפצלים אותו לחצי ומנסים שוב */
-async function ocrRange(projectId: string, src: PDFDocument, idx: number[], deadline: number): Promise<{ text: string; failed: number[] }> {
-  if (Date.now() > deadline) return { text: '', failed: idx };
+async function ocrRange(projectId: string, src: PDFDocument, idx: number[], deadline: number): Promise<RangeResult> {
+  if (Date.now() > deadline) return { pages: new Map(), failed: idx };
   const bytes = await chunkBytes(src, idx);
   if (bytes.length > MAX_CHUNK_BYTES && idx.length > 1) return splitRange(projectId, src, idx, deadline);
   try {
-    return { text: await withRetry(() => ocr(projectId, bytes, 'application/pdf')), failed: [] };
+    const texts = await withRetry(() => ocr(projectId, bytes, 'application/pdf'));
+    // אם מספר העמודים שחזרו לא תואם, הכל משויך לעמוד הראשון בטווח (עדיף מאשר לשבש את המספור)
+    const pages = new Map<number, string>();
+    if (texts.length === idx.length) idx.forEach((p, i) => pages.set(p, texts[i]));
+    else pages.set(idx[0], texts.join('\n'));
+    return { pages, failed: [] };
   } catch (err) {
     if (idx.length > 1) return splitRange(projectId, src, idx, deadline);
     logger.warn('ocr page failed', { page: idx[0] + 1, bytes: bytes.length, err: String(err) });
-    return { text: '', failed: idx };
+    return { pages: new Map(), failed: idx };
   }
 }
 
-async function splitRange(projectId: string, src: PDFDocument, idx: number[], deadline: number) {
+async function splitRange(projectId: string, src: PDFDocument, idx: number[], deadline: number): Promise<RangeResult> {
   const mid = Math.ceil(idx.length / 2);
   const a = await ocrRange(projectId, src, idx.slice(0, mid), deadline);
   const b = await ocrRange(projectId, src, idx.slice(mid), deadline);
-  return { text: [a.text, b.text].filter(Boolean).join('\n'), failed: [...a.failed, ...b.failed] };
+  return { pages: new Map([...a.pages, ...b.pages]), failed: [...a.failed, ...b.failed] };
+}
+
+/** טקסט העמודים מחובר בתו \f; עמוד שלא נסרק נשאר ריק כדי שמספור העמודים יישמר */
+export function joinPages(pageCount: number, pages: Map<number, string>): string {
+  return Array.from({ length: pageCount }, (_, i) => (pages.get(i) ?? '').replace(/\f/g, '\n').trim()).join(PAGE_BREAK);
 }
 
 /** "3-5, 9" */
@@ -141,7 +168,11 @@ async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: strin
   if (pageCount > MAX_OCR_PAGES) throw new ExtractError('too-many-pages');
   if (pageCount <= PAGES_PER_CHUNK && content.length <= MAX_CHUNK_BYTES) {
     try {
-      return { text: await withRetry(() => ocr(projectId, content, 'application/pdf')), pageCount };
+      const texts = await withRetry(() => ocr(projectId, content, 'application/pdf'));
+      const pages = new Map<number, string>();
+      if (texts.length === pageCount) texts.forEach((t, i) => pages.set(i, t));
+      else pages.set(0, texts.join('\n'));
+      return { text: joinPages(pageCount, pages), pageCount };
     } catch (err) {
       logger.warn('whole-file ocr failed, splitting', { pageCount, err: String(err) });
     }
@@ -152,7 +183,7 @@ async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: strin
   for (let start = 0; start < pageCount; start += PAGES_PER_CHUNK) {
     ranges.push(Array.from({ length: Math.min(PAGES_PER_CHUNK, pageCount - start) }, (_, i) => start + i));
   }
-  const results: Array<{ text: string; failed: number[] }> = new Array(ranges.length);
+  const results: RangeResult[] = new Array(ranges.length);
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(OCR_CONCURRENCY, ranges.length) }, async () => {
@@ -163,7 +194,7 @@ async function ocrPdf(projectId: string, content: Buffer): Promise<{ text: strin
     }),
   );
   const failed = results.flatMap((r) => r.failed);
-  const text = results.map((r) => r.text).filter(Boolean).join('\n');
+  const text = joinPages(pageCount, new Map(results.flatMap((r) => [...r.pages])));
   if (failed.length === pageCount) throw new ExtractError(Date.now() > deadline ? 'ocr-timeout' : 'ocr-failed');
   // חלק מהעמודים לא נסרקו: שומרים את מה שיש ומציינים אילו עמודים חסרים
   return { text, pageCount, note: failed.length ? `missing-pages:${pageRanges(failed)}` : undefined };
@@ -215,9 +246,9 @@ export async function extractText(projectId: string, content: Buffer, contentTyp
     const { text, pageCount, note } = await ocrPdf(projectId, content);
     return { text, pageCount, method: 'ocr', ...(note ? { note } : {}) };
   }
-  if (OCR_TYPES.has(contentType)) return { text: await ocr(projectId, content, contentType), pageCount: 1, method: 'ocr' };
+  if (OCR_TYPES.has(contentType)) return { text: (await ocr(projectId, content, contentType)).join('\n'), pageCount: 1, method: 'ocr' };
   if (HEIC_TYPES.has(contentType)) {
-    return { text: await ocr(projectId, await heicToJpeg(content), 'image/jpeg'), pageCount: 1, method: 'ocr' };
+    return { text: (await ocr(projectId, await heicToJpeg(content), 'image/jpeg')).join('\n'), pageCount: 1, method: 'ocr' };
   }
   if (contentType === 'application/msword') return docToText(content);
   if (contentType === DOCX) {
