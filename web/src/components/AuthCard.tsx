@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { LegalLinks } from './LegalPage';
 import { Logo } from './Logo';
 
 const TRACKS = [
@@ -34,7 +35,7 @@ export function AuthCard({ title, subtitle, children }: { title: string; subtitl
             <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" />
             <path d="M9 12l2 2 4-4" />
           </svg>
-          אימות דו-שלבי חובה · הנתונים נשמרים בישראל
+          אימות דו-שלבי חובה · הנתונים נשמרים בישראל · השימוש דיסקרטי
         </p>
       </aside>
       <main className="auth-main">
@@ -47,6 +48,9 @@ export function AuthCard({ title, subtitle, children }: { title: string; subtitl
             {subtitle && <p className="muted">{subtitle}</p>}
           </div>
           {children}
+          <p className="auth-legal muted small">
+            <LegalLinks />
+          </p>
         </div>
       </main>
     </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { LegalLinks } from './LegalPage';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/auth';
@@ -140,6 +141,7 @@ function Shell({ children }: { children: ReactNode }) {
           <button className="link-btn" onClick={() => void logout()}>
             יציאה
           </button>
+          <LegalLinks />
         </div>
       </nav>
       <main className="content">{children}</main>
