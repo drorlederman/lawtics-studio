@@ -13,7 +13,7 @@ import { readSecret, SecretMissingError } from '../lib/secrets';
  * אחרי השליחה גוף המייל נמחק מהתור, כי הוא כולל קישור הזמנה עם טוקן.
  */
 
-export const MAIL_FROM = defineString('MAIL_FROM', { default: 'Lawtics Studio <no-reply@lawtics.co.il>' });
+export const MAIL_FROM = defineString('MAIL_FROM', { default: 'Lawtics Studio <info@lawtics.co.il>' });
 
 export type EmailStatus = 'queued' | 'sent' | 'failed' | 'not-configured';
 
