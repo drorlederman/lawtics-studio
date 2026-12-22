@@ -64,7 +64,7 @@ jobs:
           DRAFT_MODEL=${{ vars.DRAFT_MODEL || 'claude-opus-5-5' }}
           EMBED_MODEL=${{ vars.EMBED_MODEL || 'text-multilingual-embedding-002' }}
           EMBED_REGION=${{ vars.EMBED_REGION || 'europe-west4' }}
-          MAIL_FROM=${{ vars.MAIL_FROM || 'Lawtics Studio <no-reply@lawtics.co.il>' }}
+          MAIL_FROM=${{ vars.MAIL_FROM || 'Lawtics Studio <info@lawtics.co.il>' }}
           EOF
       - name: Enable document processing APIs
         run: gcloud services enable documentai.googleapis.com aiplatform.googleapis.com --project "$PROJECT_ID" || echo "::warning::Could not enable Document AI / Vertex AI APIs (enable them manually)"
