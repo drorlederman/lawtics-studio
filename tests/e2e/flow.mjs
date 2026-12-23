@@ -667,6 +667,9 @@ console.log('טלגרם');
   const [guestCase] = (await fdb.collection(`orgs/${g2.guestOrg}/cases`).get()).docs;
   const busyDraft = guestCase.ref.collection('edits').doc('busy');
   await busyDraft.set({ status: 'queued', createdAt: new Date(), createdBy: g1.uid });
+  // הטריגר האמיתי רץ על הרשומה ונכשל. מחכים לו, כדי שלא ישנה את המצב באמצע הבדיקה
+  for (let i = 0; i < 50 && (await busyDraft.get()).get('status') !== 'failed'; i++) await new Promise((x) => setTimeout(x, 200));
+  await busyDraft.update({ status: 'processing' });
   await rejects(call('acceptInvite', { token: joinToken }, anonToken), 'FAILED_PRECONDITION', 'אין מעבר באמצע הכנת מסמך');
   await busyDraft.delete();
   await fdb.doc(`guestDeletions/${g2.guestOrg}`).set({ at: new Date() });
