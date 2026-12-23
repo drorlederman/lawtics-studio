@@ -6,7 +6,8 @@ import { ENFORCE_APP_CHECK, isEmulator, REGION } from '../config';
 import { db, FieldValue } from '../lib/firebase';
 import { parse, requireUser } from '../lib/guard';
 import { requireQuota } from '../lib/quota';
-import { projectId } from '../lib/secrets';
+import { projectId, serviceAccountEmail } from '../lib/secrets';
+import { BadTokenError, looksLikeToken, setupProblem } from './setup';
 import { accountEmail, createToken, loadLink, telegramSettings, unlink } from './store';
 import { api, botToken, webhookSecret } from './telegram';
 
@@ -59,6 +60,7 @@ export const adminSetTelegram = onCall(callOpts(), async (req) => {
   if (enabled) {
     try {
       const token = await botToken(true);
+      if (!isEmulator() && !looksLikeToken(token)) throw new BadTokenError('secret value is not a bot token');
       botUsername = (await api<{ username: string }>('getMe', {}, token)).username;
       await api('setWebhook', {
         url: `https://${REGION}-${projectId()}.cloudfunctions.net/telegramWebhook`,
@@ -80,10 +82,7 @@ export const adminSetTelegram = onCall(callOpts(), async (req) => {
       }, token);
     } catch (err) {
       logger.warn('telegram setup failed', { err: String(err).slice(0, 300) });
-      throw new HttpsError(
-        'failed-precondition',
-        'ההפעלה נכשלה. ודאו שהסוד TELEGRAM_BOT_TOKEN קיים ב-Secret Manager, שהוא הטוקן מ-BotFather, ושלחשבון השירות של הפונקציות יש הרשאת Secret Manager Secret Accessor.',
-      );
+      throw new HttpsError('failed-precondition', setupProblem(err, await serviceAccountEmail().catch(() => 'חשבון השירות של הפונקציות')));
     }
   }
   await db.runTransaction(async (tx) => {

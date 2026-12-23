@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { caption, fileName, openPoints, REMINDER } from '../src/channels/deliver';
 import { fileType } from '../src/channels/files';
 import { keywordRoute } from '../src/channels/route';
-import { parseUpdate, secretMatches, webhookSecret } from '../src/channels/telegram';
+import { SecretMissingError, SecretUnreadableError } from '../src/lib/secrets';
+import { BadTokenError, looksLikeToken, setupProblem } from '../src/channels/setup';
+import { parseUpdate, secretMatches, TelegramError, webhookSecret } from '../src/channels/telegram';
 
 const from = { id: 7, first_name: 'דנה', last_name: 'כהן' };
 const chat = { id: 7, type: 'private' };
@@ -82,5 +84,25 @@ describe('delivery texts', () => {
   it('builds a safe file name', () => {
     expect(fileName('ערר: "א/ב"\n')).toBe('ערר א ב.docx');
     expect(fileName('///')).toBe('מסמך.docx');
+  });
+});
+
+describe('bot setup errors', () => {
+  const sa = 'x@developer.gserviceaccount.com';
+  it.each([
+    [new SecretMissingError('m'), 'לא נמצא'],
+    [new SecretUnreadableError('api-disabled', 'm'), 'Enable'],
+    [new SecretUnreadableError('denied', 'm'), sa],
+    [new SecretUnreadableError('other', 'm'), 'Enabled'],
+    [new BadTokenError('m'), 'אינו טוקן תקף'],
+    [new TelegramError('getMe', 401), 'אינו טוקן תקף'],
+    [new TelegramError('setWebhook', 400), 'דחתה'],
+    [new TelegramError('getMe', 0, 'network'), 'לא ענתה'],
+  ])('%s says exactly what is missing', (err, text) => {
+    expect(setupProblem(err, sa)).toContain(text);
+  });
+  it('recognises the shape of a bot token', () => {
+    expect(looksLikeToken(`123456789:${'a'.repeat(35)}`)).toBe(true);
+    expect(looksLikeToken('t.me/my_bot')).toBe(false);
   });
 });
