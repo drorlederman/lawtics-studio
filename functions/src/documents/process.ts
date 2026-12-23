@@ -18,6 +18,7 @@ import { deleteChunks, indexDocument } from './semantic';
 import { PROCESS_OPTS } from './pipeline';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
+import { documentFinished } from '../channels/waiting';
 
 /**
  * עיבוד מסמך: חילוץ טקסט (OCR לסריקות), שמירת הטקסט, סיווג אוטומטי ואירועים לציר הזמן.
@@ -156,6 +157,7 @@ export const onDocumentUploaded = onDocumentCreated(
     setUsageContext({ orgId, uid: typeof by === 'string' ? by : undefined, feature: 'documents' });
     if (typeof by !== 'string' || !(await consumeQuota(by, 'documentProcessing'))) {
       await event.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
+      await documentFinished({ orgId, caseId }, docId);
       return;
     }
     try {
@@ -163,9 +165,11 @@ export const onDocumentUploaded = onDocumentCreated(
     } catch (err) {
       if (!(err instanceof BudgetError)) throw err;
       await event.data?.ref.update({ status: 'failed', processingError: 'budget' }).catch(() => undefined);
+      await documentFinished({ orgId, caseId }, docId);
       return;
     }
     await processDocument(orgId, caseId, docId);
+    await documentFinished({ orgId, caseId }, docId);
   },
 );
 
@@ -189,6 +193,7 @@ export const reprocessDocument = onCall(
     await requireBudget(input.orgId, user.uid);
     setUsageContext({ orgId: input.orgId, uid: user.uid, feature: 'documents' });
     await processDocument(input.orgId, input.caseId, input.docId);
+    await documentFinished({ orgId: input.orgId, caseId: input.caseId }, input.docId);
     return { status: (await docSnap.ref.get()).get('status') };
   },
 );
@@ -212,5 +217,7 @@ export const onDocumentRemoved = onDocumentDeleted(
       .file(`orgs/${orgId}/cases/${caseId}/generated/protocol/${docId}.json`)
       .delete({ ignoreNotFound: true });
     await deleteChunks(`orgs/${orgId}/cases/${caseId}`, docId);
+    // טיוטה שחיכתה למסמך הזה יכולה להתחיל
+    await documentFinished({ orgId, caseId }, docId);
   },
 );

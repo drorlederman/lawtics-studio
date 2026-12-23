@@ -105,6 +105,10 @@ export async function seed(env: RulesTestEnvironment) {
     await setDoc(doc(db, `orgs/${ORG}/audit/e1`), { action: 'case.created', actorUid: 'partner' });
     await setDoc(doc(db, `orgs/${ORG}/invites/i1`), { email: 'new@example.com', tokenHash: 'x', status: 'pending' });
     await setDoc(doc(db, `orgs/${ORG}/library/l1`), { authorUid: 'editor', title: 'דוגמה' });
+    await setDoc(doc(db, 'channelLinks/telegram-1'), { uid: 'editor', channel: 'telegram', chatId: '1' });
+    await setDoc(doc(db, 'channelTokens/h1'), { uid: 'editor', channel: 'telegram' });
+    await setDoc(doc(db, 'channelLocks/telegram-1'), { owner: 'x' });
+    await setDoc(doc(db, 'channelInbox/telegram-1'), { chatId: '1', text: 'שלום' });
     await setDoc(doc(db, `users/editor`), { email: 'editor@example.com', orgIds: [ORG] });
   });
 }

@@ -97,3 +97,21 @@ gcloud firestore fields ttls update expireAt --collection-group=auditThrottle --
 ## מגבלה ידועה ביומן
 
 צפייה והורדה נרשמות כשהן נעשות דרך האפליקציה (הלקוח רושם ביומן לפני ההורדה, ולא מוריד אם הרישום נכשל). משתמש עם גישה לתיק שקורא ל-Storage ישירות, בלי האפליקציה, לא נרשם. לתיעוד בלתי תלוי אפשר להפעיל ב-Google Cloud את Data Access audit logs של Cloud Storage (IAM & Admin > Audit Logs > Google Cloud Storage > Data Read).
+
+## עבודה בטלגרם
+
+הבוט כבוי עד שמנהל מערכת מפעיל אותו. פעם אחת לכל סביבה:
+
+1. בטלגרם, אצל `@BotFather`: שולחים `/newbot`, בוחרים שם ומקבלים טוקן. מומלץ גם `/setjoingroups` ולבחור Disable (הבוט ממילא מתעלם מקבוצות).
+2. שומרים את הטוקן ב-Secret Manager (הפקודה מבקשת את הטוקן בלי להציג אותו ובלי לשמור אותו בהיסטוריה), ומאפשרים לפונקציות לקרוא אותו:
+
+```bash
+P=lawtics-studio; N=626703065046
+read -rs T && printf %s "$T" | gcloud secrets create TELEGRAM_BOT_TOKEN --data-file=- --project=$P; unset T
+gcloud secrets add-iam-policy-binding TELEGRAM_BOT_TOKEN --project=$P \
+  --member=serviceAccount:$N-compute@developer.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+```
+
+3. באתר, "עבודה בטלגרם" > "הפעלת הבוט". הפעולה רושמת את כתובת ה-webhook אצל טלגרם. אחרי החלפת טוקן לוחצים "הגדרה מחדש".
+
+כל משתמש מחבר את הטלגרם שלו באותו דף (קישור חד-פעמי, תקף 10 דקות; החיבור תקף 30 יום). אחראי התיק מאשר כל תיק בנפרד בלשונית השיתוף. "כיבוי הבוט" עוצר מיד קבלה ושליחה לכולם.

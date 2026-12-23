@@ -17,6 +17,9 @@ export const QUOTAS = {
   styleSample: { max: 100, windowMs: 86_400_000 },
   docTypeSuggest: { max: 300, windowMs: 3600_000 },
   booklet: { max: 20, windowMs: 3600_000 },
+  channelMessage: { max: 200, windowMs: 3600_000 },
+  channelNotice: { max: 1, windowMs: 3600_000 },
+  channelLink: { max: 10, windowMs: 3600_000 },
   semanticSearch: { max: 300, windowMs: 3600_000 },
 } as const;
 export type QuotaKind = keyof typeof QUOTAS;

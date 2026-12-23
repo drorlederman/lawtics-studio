@@ -55,11 +55,17 @@ export const AUDIT_LABELS: Record<string, string> = {
   'booklet.created': 'הפקת חוברת נספחים',
   'booklet.downloaded': 'הורדת חוברת נספחים',
   'protocol.viewed': 'צפייה בפרוטוקול',
+  'case.messaging': 'אישור עבודה בטלגרם',
+  'channel.linked': 'חיבור טלגרם',
+  'channel.unlinked': 'ניתוק טלגרם',
+  'channel.termsAccepted': 'אישור תנאי השימוש בטלגרם',
+  'draft.sent': 'שליחת טיוטה בטלגרם',
+  'edit.sent': 'שליחת עריכה בטלגרם',
 };
 
 export const AUDIT_GROUPS: Record<string, string[]> = {
-  'הרשאות ומשתמשים': ['org.created', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared'],
-  'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded', 'protocol.viewed'],
+  'הרשאות ומשתמשים': ['org.created', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared', 'case.messaging', 'channel.linked', 'channel.unlinked', 'channel.termsAccepted'],
+  'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded', 'protocol.viewed', 'draft.sent', 'edit.sent'],
   'יצירה': ['case.created', 'document.uploaded', 'draft.requested', 'edit.requested', 'booklet.created', 'library.contributed'],
 };
 

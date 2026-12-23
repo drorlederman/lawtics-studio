@@ -152,6 +152,21 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // חיבורי טלגרם, קישורים חד-פעמיים ותור ההודעות: שרת בלבד.
+    // כתיבה מהלקוח הייתה מאפשרת לחבר חשבון הודעות למשתמש אחר ולעקוף אימות דו-שלבי.
+    match /channelLinks/{linkId} {
+      allow read, write: if false;
+    }
+    match /channelTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+    match /channelLocks/{lockId} {
+      allow read, write: if false;
+    }
+    match /channelInbox/{messageId} {
+      allow read, write: if false;
+    }
+
     // ספרייה כללית: קריאה לכל משתמש מאומת, כתיבה רק מהשרת (אחרי השחרה ואישור)
     match /globalLibrary/{exampleId} {
       allow read: if signedIn();

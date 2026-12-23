@@ -6,7 +6,7 @@ export {
   acceptInvite,
   updateMember,
 } from './orgs';
-export { createCase, shareCase, unshareCase } from './cases';
+export { createCase, setCaseMessaging, shareCase, unshareCase } from './cases';
 export { onDocumentRemoved, onDocumentUploaded, reprocessDocument } from './documents/process';
 export { searchCase } from './documents/search';
 export { semanticSearch, indexCase } from './documents/semantic';
@@ -30,3 +30,5 @@ export { adminListOrgs, adminGetOrg, adminUpdateOrg, adminSetMemberRole, adminFi
 export { adminUsage, adminSetLimits, adminSetPricing, adminSetProvider } from './admin/usage';
 export { buildAnnexBooklet, onBookletDeleted } from './annex/booklet';
 export { onMailQueued } from './mail/send';
+export { telegramWebhook, onChannelMessage } from './channels/agent';
+export { channelStatus, createChannelLink, revokeChannelLink, adminSetTelegram } from './channels/links';

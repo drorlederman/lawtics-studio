@@ -1,0 +1,116 @@
+import { getStorage } from 'firebase-admin/storage';
+import { logger } from 'firebase-functions/v2';
+import { writeAudit } from '../lib/audit';
+import { db, FieldValue } from '../lib/firebase';
+import { caseFor, linkByOrigin, patchLink, siteUrl, telegramSettings, type CaseKey, type ChannelOrigin } from './store';
+import { MAX_SEND, sendFile, sendText } from './telegram';
+
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export const REMINDER = 'המסמך נכתב בבינה מלאכותית ואינו ייעוץ משפטי. האחריות לבדוק אותו עם עורך דין לפני שימוש היא שלך.';
+
+const FAILURES: Record<string, string> = {
+  budget: 'תקציב השימוש החודשי נגמר. אפשר לפנות למנהל הארגון.',
+  refused: 'לא הצלחתי להכין את המסמך הזה. אפשר לנסח את הבקשה אחרת.',
+  'too-long': 'החומר ארוך מדי בשביל בקשה אחת. באתר אפשר לבחור רק חלק מהמסמכים.',
+  'model-quota': 'המערכת עמוסה עכשיו. כדאי לנסות שוב בעוד כמה דקות.',
+  'not-docx': 'זה לא קובץ Word תקין. אפשר לתקן רק קובצי DOCX.',
+  'too-large': 'הקובץ גדול מדי לתיקון.',
+  'no-comments': 'לא מצאתי בקובץ הערות פתוחות לביצוע.',
+};
+const failureText = (code: unknown) => FAILURES[String(code)] ?? 'משהו השתבש ולא הצלחתי לסיים. אפשר לנסות שוב.';
+
+export const fileName = (name: string) => `${name.replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'מסמך'}.docx`;
+
+/** הטקסט שמלווה את הקובץ (עד 1024 תווים בטלגרם, ולכן התקציר נחתך) */
+export function caption(kind: 'draft' | 'edit', d: Record<string, unknown>, caseTitle: string): string {
+  const title = caseTitle.slice(0, 120);
+  if (kind === 'draft') {
+    return [`הטיוטה מוכנה: ${String(d.docType || 'מסמך משפטי').slice(0, 120)}`, `תיק: ${title}`, '', REMINDER, '', 'רוצים לשנות משהו? פשוט כתבו לי מה.'].join('\n');
+  }
+  const applied = Number(d.applied ?? 0);
+  const failed = Number(d.failedCount ?? 0);
+  return [
+    applied === 1 ? 'סימנתי בקובץ שינוי אחד.' : `סימנתי בקובץ ${applied} שינויים.`,
+    ...(failed ? [`לא הצלחתי להכניס: ${failed}. כדאי לבדוק באתר.`] : []),
+    `תיק: ${title}`,
+    ...(d.summary ? ['', String(d.summary).slice(0, 500)] : []),
+    '',
+    'ב-Word, בלשונית "סקירה", אפשר לקבל או לדחות כל שינוי.',
+    REMINDER,
+  ].join('\n');
+}
+
+/** דברים שכדאי לבדוק בטיוטה, בהודעה נפרדת */
+export function openPoints(d: Record<string, unknown>): string {
+  const draft = (d.draft ?? {}) as { openIssues?: string[]; citations?: unknown[] };
+  const issues = (draft.openIssues ?? []).slice(0, 8).map((x) => `• ${String(x).slice(0, 300)}`);
+  if (draft.citations?.length) issues.push('• ההפניות לחוק ולפסיקה לא אומתו. צריך לבדוק שכל אחת קיימת ונכונה.');
+  return issues.length ? `מה לבדוק או להשלים בטיוטה:\n${issues.join('\n')}` : '';
+}
+
+/**
+ * שולח טיוטה או עריכה שהסתיימה, רק לחשבון שביקש אותה ורק אם עדיין מותר לו.
+ * כשל בשליחה לא משנה את התוצאה: הקובץ נשאר בתיק באתר.
+ */
+export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: string): Promise<void> {
+  const casePath = `orgs/${key.orgId}/cases/${key.caseId}`;
+  const ref = db.doc(`${casePath}/${kind}s/${id}`);
+  try {
+    const snap = await ref.get();
+    const origin = snap.get('channel') as ChannelOrigin | undefined;
+    const uid = snap.get('createdBy') as string;
+    const status = snap.get('status') as string;
+    if (!origin || (status !== 'ready' && status !== 'failed')) return;
+    if (!(await telegramSettings()).enabled) return;
+    const l = await linkByOrigin(origin);
+    if (!l || l.link.uid !== uid) return;
+    const c = await caseFor(uid, key);
+    if (!c) return;
+    const { chatId } = l.link;
+    if (l.link.working?.path === ref.path) await patchLink(l.id, uid, { working: FieldValue.delete() });
+
+    if (status === 'failed') {
+      await sendText(chatId, failureText(snap.get('processingError')));
+      return;
+    }
+    // טריגר שרץ פעמיים לא שולח פעמיים
+    const first = await db.runTransaction(async (tx) => {
+      const cur = await tx.get(ref);
+      if (!cur.exists || cur.get('channel.sentAt')) return false;
+      tx.update(ref, { 'channel.sentAt': FieldValue.serverTimestamp() });
+      // נרשם לפני השליחה, כמו הורדה באתר
+      writeAudit(key.orgId, {
+        action: kind === 'draft' ? 'draft.sent' : 'edit.sent',
+        actorUid: uid,
+        caseId: key.caseId,
+        details: { targetId: id, channel: 'telegram' },
+      }, tx);
+      return true;
+    });
+    if (!first) return;
+
+    const data = snap.data() ?? {};
+    const name = String(kind === 'draft' ? data.docType || 'מסמך משפטי' : data.sourceName || 'מסמך').replace(/^(עריכה של |טיוטה: )+/, '');
+    const [buf] = await getStorage().bucket().file(`${casePath}/generated/${kind}s/${id}.docx`).download();
+    await patchLink(l.id, uid, { last: { ...key, kind, id, name: name.slice(0, 200) } });
+    if (buf.length > MAX_SEND) {
+      await sendText(chatId, `הקובץ מוכן, אבל הוא גדול מדי לשליחה כאן. הוא מחכה בתיק: ${siteUrl('/cases')}`);
+      return;
+    }
+    // ההורדה לוקחת זמן: בודקים שוב רגע לפני שהקובץ יוצא
+    const allowed = async () => (await telegramSettings()).enabled && (await linkByOrigin(origin))?.link.uid === uid && !!(await caseFor(uid, key));
+    if (!(await allowed())) return;
+    try {
+      await sendFile(chatId, buf, fileName(kind === 'draft' ? name : `${name} - עם תיקונים`), DOCX, caption(kind, data, c.title));
+    } catch (err) {
+      logger.error('channel file send failed', { kind, ...key, id, err: String(err).slice(0, 300) });
+      await sendText(chatId, `הקובץ מוכן, אבל השליחה לכאן נכשלה. הוא מחכה בתיק: ${siteUrl('/cases')}`);
+      return;
+    }
+    const points = kind === 'draft' ? openPoints(data) : '';
+    if (points && (await allowed())) await sendText(chatId, points);
+  } catch (err) {
+    logger.error('channel delivery failed', { kind, ...key, id, err: String(err).slice(0, 300) });
+  }
+}
