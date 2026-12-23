@@ -4,6 +4,8 @@
 // אמולטור ה-Auth לא תומך ב-TOTP, ולכן הבדיקה משתמשת ב-SMS כגורם השני (באמולטור בלבד).
 // הרצה: npm run test:e2e
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import http from 'node:http';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
@@ -320,6 +322,235 @@ console.log('ניסוח');
   console.log('  ✓ מחיקת עריכה מוחקת את הקובץ');
 }
 
+console.log('טלגרם');
+{
+  // שרת טלגרם מדומה: שומר מה שהבוט שלח, ומגיש קבצים להורדה
+  const sent = [];
+  const files = {};
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    const file = /^\/file\/bot[^/]+\/(.+)$/.exec(req.url);
+    if (file) return void res.end(files[decodeURIComponent(file[1])]);
+    const method = req.url.split('/').pop();
+    let result = true;
+    if (method === 'getFile') result = { file_path: JSON.parse(body).file_id };
+    else if (method === 'getMe') result = { username: 'lawtics_test_bot' };
+    else if (method === 'sendDocument') {
+      const form = await new Response(body, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+      const doc = form.get('document');
+      sent.push({ method, chatId: form.get('chat_id'), text: form.get('caption'), fileName: doc.name, file: Buffer.from(await doc.arrayBuffer()) });
+    } else {
+      const d = JSON.parse(body);
+      sent.push({ method, chatId: String(d.chat_id ?? ''), text: d.text ?? '', buttons: (d.reply_markup?.inline_keyboard ?? []).flat(), data: d });
+    }
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, result }));
+  });
+  await new Promise((r) => server.listen(9797, '127.0.0.1', r));
+
+  const secret = createHmac('sha256', 'emulator').update('lawtics-telegram-webhook').digest('hex');
+  let updateId = 1000;
+  const push = async (update, s = secret) =>
+    (await fetch(`${FN}/telegramWebhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': s }, body: JSON.stringify(update) })).status;
+  const who = (id) => ({ from: { id, first_name: 'דנה' }, chat: { id, type: 'private' } });
+  const say = (id, text) => push({ update_id: ++updateId, message: { ...who(id), text } });
+  const press = (id, data) => push({ update_id: ++updateId, callback_query: { id: 'q', from: who(id).from, data, message: who(id) } });
+  const upload = (id, name, buf, caption) => {
+    files[name] = buf;
+    return push({ update_id: ++updateId, message: { ...who(id), caption, document: { file_id: name, file_name: name, file_size: buf.length } } });
+  };
+  /** מחכה להודעה חדשה של הבוט שמתאימה לתנאי, ומוחקת את כל מה שלפניה */
+  const until = async (test, label) => {
+    for (let i = 0; i < 100; i++) {
+      const at = sent.findIndex((m) => m.method.startsWith('send') && test(m));
+      if (at >= 0) return sent.splice(0, at + 1).at(-1);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    assert.fail(`${label}: הבוט לא ענה. התקבל: ${JSON.stringify(sent.map((m) => m.text))}`);
+  };
+  const has = (t) => (m) => m.text.includes(t);
+  const casePath = `orgs/${orgId}/cases/${caseId}`;
+  const fdb = getFirestore();
+  const DANA = 555;
+
+  await rejects(call('createChannelLink', {}, adminToken), 'FAILED_PRECONDITION', 'אין חיבור לפני שהבוט הופעל');
+  await rejects(call('adminSetTelegram', { enabled: true }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת מפעיל את הבוט');
+  assert.equal((await call('adminSetTelegram', { enabled: true }, adminToken)).botUsername, 'lawtics_test_bot');
+  assert.equal(sent.find((m) => m.method === 'setWebhook').data.secret_token, secret);
+
+  assert.equal(await push({ update_id: 1, message: { ...who(DANA), text: 'היי' } }, 'wrong'), 403);
+  assert.equal((await fdb.doc('channelInbox/telegram-1').get()).exists, false);
+  await say(DANA, 'היי');
+  await until(has('צריך לחבר'), 'לא מחובר');
+  await say(DANA, `/start ${'x'.repeat(43)}`);
+  await until(has('כבר לא בתוקף'), 'קישור מומצא');
+  console.log('  ✓ סוד שגוי נדחה, ומי שלא חיבר חשבון לא מקבל כלום');
+
+  const { url } = await call('createChannelLink', {}, lawyerToken);
+  const token = new URL(url).searchParams.get('start');
+  await say(DANA, `/start ${token}`);
+  const terms = await until(has('lawyer@example.com'), 'תנאים, עם החשבון שאליו מתחברים');
+  await say(556, `/start ${token}`);
+  await until((m) => m.chatId === '556' && has('כבר לא בתוקף')(m), 'קישור משומש');
+  await say(DANA, 'תכין לי ערר על ההחלטה');
+  await until(has('אחריות'), 'בלי אישור התנאים לא ממשיכים');
+  await press(DANA, 'terms:0000');
+  await until(has('lawyer@example.com'), 'כפתור תנאים של חיבור אחר');
+  await press(DANA, terms.buttons[0].callback_data);
+  await until(has('אין עדיין תיק'), 'תיק לא אושר');
+  assert.equal((await call('channelStatus', {}, lawyerToken)).link.name, 'דנה');
+  console.log('  ✓ קישור חד-פעמי, אישור תנאים, ותיק שלא אושר לא מוצג');
+
+  const origin = (await fdb.doc(`channelLinks/telegram-${DANA}`).get()).get('origin');
+  assert.ok(origin && !origin.includes(String(DANA)));
+  // קישור של משתמש אחר לא משתלט על חיבור קיים, וקישור חדש או ניתוק מבטלים קישור שלא נפתח
+  const tokenOf = (r) => new URL(r.url).searchParams.get('start');
+  const first = tokenOf(await call('createChannelLink', {}, adminToken));
+  await say(DANA, `/start ${first}`);
+  await until(has('מחובר לחשבון אחר'), 'השתלטות על חיבור');
+  const second = tokenOf(await call('createChannelLink', {}, adminToken));
+  await say(557, `/start ${first}`);
+  await until(has('כבר לא בתוקף'), 'קישור שהוחלף');
+  await call('revokeChannelLink', {}, adminToken);
+  await say(557, `/start ${second}`);
+  await until(has('כבר לא בתוקף'), 'קישור שבוטל');
+  assert.equal((await fdb.doc(`channelLinks/telegram-${DANA}`).get()).get('uid'), lawyerUid);
+  console.log('  ✓ קישור של חשבון אחר לא משתלט על חיבור קיים');
+
+  await rejects(call('setCaseMessaging', { orgId, caseId, enabled: true }, lawyerToken), 'PERMISSION_DENIED', 'רק אחראי התיק מאשר טלגרם');
+  await call('setCaseMessaging', { orgId, caseId, enabled: true }, adminToken);
+  // תיק נוסף שאושר, אבל המשתמש לא שותף בו
+  const { caseId: hidden } = await call('createCase', { orgId, title: 'תיק חסוי', track: 'private', caseType: 'legal' }, adminToken);
+  await call('setCaseMessaging', { orgId, caseId: hidden, enabled: true }, adminToken);
+  await press(DANA, `c:${orgId}:${hidden}`);
+  await until(has('אין לך גישה'), 'חומה סינית');
+  console.log('  ✓ חומות סיניות: תיק בלי הרשאה חסום גם בלחיצה מזויפת');
+
+  await upload(DANA, 'תביעה.txt', Buffer.from('כתב תביעה: הנתבע חייב 5,000 ש"ח. '.repeat(5)));
+  const saved = await until(has('שמרתי'), 'שמירת מסמך');
+  assert.ok(saved.text.includes('מדינת ישראל'));
+  const docs = await fdb.collection(`${casePath}/documents`).where('channel.origin', '==', origin).get();
+  assert.equal(docs.size, 1);
+  assert.equal(docs.docs[0].get('uploadedBy'), lawyerUid);
+  await upload(DANA, 'virus.exe', Buffer.from('x'));
+  await until(has('לא יודע לפתוח'), 'סוג קובץ אסור');
+
+  await say(DANA, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  const ask = await until(has('להכין מסמך חדש?'), 'אישור לפני ניסוח');
+  const go = ask.buttons.find((b) => b.callback_data.startsWith('go:')).callback_data;
+  await Promise.all([press(DANA, go), press(DANA, go)]);
+  const draft = await until((m) => m.method === 'sendDocument', 'טיוטה');
+  assert.equal(draft.chatId, String(DANA));
+  assert.ok(draft.fileName.endsWith('.docx') && draft.text.includes('אינו ייעוץ משפטי'));
+  await JSZip.loadAsync(draft.file);
+  const made = await fdb.collection(`${casePath}/drafts`).where('channel.origin', '==', origin).get();
+  assert.equal(made.size, 1, 'לחיצה כפולה לא יוצרת שתי טיוטות');
+  assert.ok(made.docs[0].get('sourceDocIds').includes(docs.docs[0].id));
+  console.log('  ✓ מסמך נשמר בתיק, וטיוטה ב-Word נשלחת לצ׳אט');
+
+  await say(DANA, 'תוסיף סעיף חדש על הוצאות');
+  await until(has('מתקן את'), 'תיקון התחיל');
+  const fixed = await until((m) => m.method === 'sendDocument', 'תיקון');
+  const xml = await (await JSZip.loadAsync(fixed.file)).file('word/document.xml').async('string');
+  assert.ok(xml.includes('<w:ins '));
+  const audit = (await fdb.collection(`orgs/${orgId}/audit`).where('actorUid', '==', lawyerUid).get()).docs.map((d) => d.get('action'));
+  for (const a of ['channel.linked', 'channel.termsAccepted', 'draft.requested', 'draft.sent', 'edit.requested', 'edit.sent']) assert.ok(audit.includes(a), a);
+  console.log('  ✓ תיקון חוזר עם סימון שינויים, והכול נרשם ביומן');
+
+  const inbox = await fdb.collection('channelInbox').get();
+  assert.ok(inbox.size > 5 && inbox.docs.every((d) => d.get('text') === undefined && d.get('chatId') === undefined));
+  const again = { update_id: ++updateId, message: { ...who(DANA), text: '/status' } };
+  await push(again);
+  await until(has('מסמכים שקראתי: 1'), 'מצב');
+  assert.equal(await push(again), 200);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(!sent.some(has('מסמכים שקראתי')));
+  console.log('  ✓ תוכן ההודעות לא נשאר בתור, ועדכון כפול לא מטופל פעמיים');
+
+  // שני תיקים: קובץ שחיכה לבחירה נשמר רק בתשובה לשאלה עליו, והחלפת תיק ואז קובץ נשמרים לפי הסדר
+  const { caseId: second2 } = await call('createCase', { orgId, title: 'תיק שני', track: 'private', caseType: 'legal' }, adminToken);
+  await call('shareCase', { orgId, caseId: second2, uid: lawyerUid, role: 'editor' }, adminToken);
+  await call('setCaseMessaging', { orgId, caseId: second2, enabled: true }, adminToken);
+  const stale = { currentAt: new Date(Date.now() - 13 * 3600_000) };
+  const secondDocs = () => fdb.collection(`orgs/${orgId}/cases/${second2}/documents`).get();
+  await fdb.doc(`channelLinks/telegram-${DANA}`).update(stale);
+  await upload(DANA, 'ממתין.txt', Buffer.from('מסמך שממתין'));
+  const which = await until(has('לאיזה תיק לשמור'), 'שאלה על התיק');
+  await press(DANA, `c:${orgId}:${second2}`);
+  await until(has('לא נשמר'), 'בחירת תיק שלא בתשובה לשאלה');
+  assert.equal((await secondDocs()).size, 0);
+  await press(DANA, which.buttons.find((b) => b.callback_data.includes(second2)).callback_data);
+  await until(has('עובדים על'), 'כפתור ישן בוחר תיק אבל לא שומר');
+  assert.equal((await secondDocs()).size, 0);
+  await fdb.doc(`channelLinks/telegram-${DANA}`).update(stale);
+  await upload(DANA, 'ממתין2.txt', Buffer.from('מסמך שממתין'));
+  const which2 = await until(has('לאיזה תיק לשמור'), 'שאלה שנייה');
+  await press(DANA, which2.buttons.find((b) => b.callback_data.includes(second2)).callback_data);
+  assert.ok((await until(has('שמרתי'), 'שמירה אחרי בחירה')).text.includes('תיק שני'));
+  await press(DANA, `c:${orgId}:${caseId}`);
+  await upload(DANA, 'מיד אחרי.txt', Buffer.from('מסמך'));
+  assert.ok((await until(has('שמרתי'), 'קובץ מיד אחרי החלפת תיק')).text.includes('מדינת ישראל'));
+  assert.equal((await secondDocs()).size, 1);
+  // קובץ שנשלח בין "החלפת תיק" לבחירה לא נשמר בתיק הקודם, ושאלה חדשה מבטלת את הכפתורים של הקודמת
+  const titles = async (c) => (await fdb.collection(`orgs/${orgId}/cases/${c}/documents`).get()).docs.map((d) => d.get('name'));
+  await say(DANA, 'החלפת תיק');
+  await until(has('באיזה תיק עובדים'), 'החלפת תיק');
+  await upload(DANA, 'ראשון.txt', Buffer.from('ראשון'));
+  const q1 = await until(has('לאיזה תיק לשמור'), 'שאלה על הקובץ הראשון');
+  const heldAt = (await fdb.doc(`channelLinks/telegram-${DANA}`).get()).get('held');
+  await fdb.doc(`channelLinks/telegram-${DANA}`).update({ held: { ...heldAt, at: new Date(Date.now() - 20_000) } });
+  await upload(DANA, 'שני.txt', Buffer.from('שני'));
+  const q2 = await until(has('לאיזה תיק לשמור את כולם'), 'שאלה על שני הקבצים');
+  const pick = (q, c) => q.buttons.find((b) => b.callback_data.includes(c)).callback_data;
+  await press(DANA, pick(q1, caseId));
+  await until(has('נשלחו עוד דברים'), 'כפתור של שאלה ישנה');
+  assert.ok(![...(await titles(caseId)), ...(await titles(second2))].some((n) => ['ראשון.txt', 'שני.txt'].includes(n)));
+  await press(DANA, pick(q2, second2));
+  await until(has('שמרתי את "שני.txt"'), 'שמירת שני הקבצים');
+  assert.ok((await titles(second2)).includes('ראשון.txt') && !(await titles(caseId)).includes('ראשון.txt'));
+  // ריצה שנפלה והשאירה נעילה: ההודעה הבאה מטופלת, והמשתמש מקבל הודעה
+  const past = new Date(Date.now() - 1000);
+  await fdb.doc(`channelLocks/telegram-${DANA}`).set({ owner: 'dead', eventId: 'x', until: past, expireAt: past });
+  await say(DANA, '/status');
+  await until(has('תקלה באמצע'), 'התאוששות מריצה שנפלה');
+  await until(has('מסמכים שקראתי'), 'ההודעה טופלה אחרי ההתאוששות');
+  // הסרת השיתוף חוסמת מיד
+  await call('unshareCase', { orgId, caseId: second2, uid: lawyerUid }, adminToken);
+  await press(DANA, `c:${orgId}:${second2}`);
+  await until(has('אין לך גישה'), 'תיק שהשיתוף שלו הוסר');
+  console.log('  ✓ קובץ לא נשמר בתיק הלא נכון, והסרת שיתוף נאכפת מיד');
+
+  // ביטול האישור לתיק חוסם מיד
+  await call('setCaseMessaging', { orgId, caseId, enabled: false }, adminToken);
+  await say(DANA, 'תוסיף עוד סעיף חדש');
+  await until(has('אין עדיין תיק'), 'תיק שהאישור שלו בוטל');
+  await call('setCaseMessaging', { orgId, caseId, enabled: true }, adminToken);
+  // חיבור שפג תוקפו
+  const linkRef = fdb.doc(`channelLinks/telegram-${DANA}`);
+  const { expiresAt } = (await linkRef.get()).data();
+  await linkRef.update({ expiresAt: new Date(Date.now() - 1000) });
+  await say(DANA, '/status');
+  await until(has('לחבר מחדש'), 'חיבור שפג');
+  await linkRef.update({ expiresAt });
+  // החלפת סיסמה, איפוס אימות או חסימה מבטלים את החיבור
+  await new Promise((r) => setTimeout(r, 1100));
+  await getAuth().revokeRefreshTokens(lawyerUid);
+  await say(DANA, '/status');
+  await until(has('לחבר מחדש'), 'חשבון שהחיבורים שלו בוטלו');
+  await rejects(call('createChannelLink', {}, lawyerToken), 'FAILED_PRECONDITION', 'כניסה שבוטלה לא יוצרת חיבור חדש');
+  await call('revokeChannelLink', {}, lawyerToken);
+  assert.equal((await linkRef.get()).exists, false);
+  await call('adminSetTelegram', { enabled: false }, adminToken);
+  sent.length = 0;
+  await say(DANA, 'היי');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(sent.length, 0);
+  console.log('  ✓ ביטול תיק, תפוגה, ניתוק חשבון וכיבוי הבוט נאכפים מיד');
+  server.close();
+}
+
 console.log('חוברת נספחים');
 {
   const casePath = `orgs/${orgId}/cases/${caseId}`;
@@ -511,7 +742,7 @@ await call('updateMember', { orgId, uid: lawyerUid, status: 'suspended' }, admin
 assert.equal(await readDoc(`orgs/${orgId}/cases/${caseId}`, lawyerToken), 403);
 console.log('  ✓ משתמש מושעה מאבד גישה מיד');
 
-const audit = await fetch(`${FS}/orgs/${orgId}/audit`, { headers: { authorization: `Bearer ${adminToken}` } }).then((r) =>
+const audit = await fetch(`${FS}/orgs/${orgId}/audit?pageSize=300`, { headers: { authorization: `Bearer ${adminToken}` } }).then((r) =>
   r.json(),
 );
 const actions = audit.documents.map((d) => d.fields.action.stringValue);

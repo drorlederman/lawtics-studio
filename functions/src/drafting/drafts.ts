@@ -18,6 +18,8 @@ import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
 import { protocolForPrompt, type Protocol } from '../documents/protocol';
+import { deliverResult } from '../channels/deliver';
+import type { ChannelOrigin } from '../channels/store';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
@@ -34,68 +36,72 @@ interface DraftRequest {
   useStyle?: boolean;
 }
 
+const draftInput = z.object({
+  orgId: id,
+  caseId: id,
+  sourceDocIds: z.array(id).max(30).default([]),
+  // המסמך שהטיוטה מתייחסת אליו ישירות (למשל ההחלטה שעליה מערערים); חייב להיות אחד ממסמכי המקור
+  targetDocId: id.optional(),
+  examples: z.array(exampleRef).max(5).default([]),
+  instructions: z.string().trim().max(5000).default(''),
+  useStyle: z.boolean().default(true),
+});
+
 /** בקשת ניסוח: נשמרת כרשומה בתיק, והסוכן רץ ברקע (הטריגר למטה) */
 export const requestDraft = onCall(
   { region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() },
   async (req) => {
     const user = requireUser(req);
-    const input = parse(
-      z.object({
-        orgId: id,
-        caseId: id,
-        sourceDocIds: z.array(id).max(30).default([]),
-        // המסמך שהטיוטה מתייחסת אליו ישירות (למשל ההחלטה שעליה מערערים); חייב להיות אחד ממסמכי המקור
-        targetDocId: id.optional(),
-        examples: z.array(exampleRef).max(5).default([]),
-        instructions: z.string().trim().max(5000).default(''),
-        useStyle: z.boolean().default(true),
-      }),
-      req.data,
-    );
-    const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
-    const [member, access, caseSnap] = await Promise.all([
-      getMember(input.orgId, user.uid),
-      db.doc(`${casePath}/access/${user.uid}`).get(),
-      db.doc(casePath).get(),
-    ]);
-    if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
-    if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
-    if (input.targetDocId && !input.sourceDocIds.includes(input.targetDocId)) {
-      throw new HttpsError('invalid-argument', 'המסמך המרכזי חייב להיות אחד ממסמכי המקור');
-    }
-    if (input.instructions.length < 10) {
-      throw new HttpsError('invalid-argument', 'כתבו בשדה "מה צריך לנסח?" איזה מסמך צריך');
-    }
-    const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
-    await requireQuota(user.uid, 'draft');
-    await requireBudget(input.orgId, user.uid);
-
-    const ref = db.collection(`${casePath}/drafts`).doc();
-    const batch = db.batch();
-    batch.set(ref, {
-      createdBy: user.uid,
-      // סוג המסמך נקבע רק לפי הטקסט שהמשתמש כתב, בזמן הניסוח
-      docType: '',
-      track,
-      sourceDocIds: [...new Set(input.sourceDocIds)],
-      ...(input.targetDocId ? { targetDocId: input.targetDocId } : {}),
-      examples: input.examples,
-      instructions: input.instructions,
-      useStyle: input.useStyle,
-      status: 'queued',
-      createdAt: FieldValue.serverTimestamp(),
-    });
-    batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
-      action: 'draft.requested',
-      actorUid: user.uid,
-      caseId: input.caseId,
-      details: { targetId: ref.id },
-      at: FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
-    return { draftId: ref.id };
+    return { draftId: await createDraft(user.uid, parse(draftInput, req.data)) };
   },
 );
+
+/** הבדיקות והכתיבה עצמן, משותפות לאתר ולערוצי ההודעות. מי שקורא אחראי שהמשתמש מאומת. */
+export async function createDraft(uid: string, input: z.infer<typeof draftInput>, channel?: ChannelOrigin): Promise<string> {
+  const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
+  const [member, access, caseSnap] = await Promise.all([
+    getMember(input.orgId, uid),
+    db.doc(`${casePath}/access/${uid}`).get(),
+    db.doc(casePath).get(),
+  ]);
+  if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
+  if (!caseSnap.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
+  if (input.targetDocId && !input.sourceDocIds.includes(input.targetDocId)) {
+    throw new HttpsError('invalid-argument', 'המסמך המרכזי חייב להיות אחד ממסמכי המקור');
+  }
+  if (input.instructions.length < 10) {
+    throw new HttpsError('invalid-argument', 'כתבו בשדה "מה צריך לנסח?" איזה מסמך צריך');
+  }
+  const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
+  await requireQuota(uid, 'draft');
+  await requireBudget(input.orgId, uid);
+
+  const ref = db.collection(`${casePath}/drafts`).doc();
+  const batch = db.batch();
+  batch.set(ref, {
+    createdBy: uid,
+    // סוג המסמך נקבע רק לפי הטקסט שהמשתמש כתב, בזמן הניסוח
+    docType: '',
+    track,
+    sourceDocIds: [...new Set(input.sourceDocIds)],
+    ...(input.targetDocId ? { targetDocId: input.targetDocId } : {}),
+    examples: input.examples,
+    instructions: input.instructions,
+    useStyle: input.useStyle,
+    ...(channel ? { channel } : {}),
+    status: 'queued',
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
+    action: 'draft.requested',
+    actorUid: uid,
+    caseId: input.caseId,
+    details: { targetId: ref.id },
+    at: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+  return ref.id;
+}
 
 async function readProtocol(path: string): Promise<string> {
   try {
@@ -249,6 +255,7 @@ export const onDraftRequested = onDocumentCreated(
         .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
     }
+    await deliverResult('draft', { orgId, caseId }, draftId);
   },
 );
 

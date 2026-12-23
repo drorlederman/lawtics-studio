@@ -458,3 +458,39 @@ describe('לקוחות', () => {
     await assertFails(setDoc(doc(collection(fs('editor'), `orgs/${ORG}/clients`), 'c5'), client('editor')));
   });
 });
+
+describe('עבודה בטלגרם', () => {
+  it('חיבורים, קישורים חד-פעמיים ותור ההודעות סגורים ללקוח, גם לבעל החיבור', async () => {
+    for (const uid of ['editor', 'admin']) {
+      const db = fs(uid);
+      for (const path of ['channelLinks/telegram-1', 'channelTokens/h1', 'channelInbox/telegram-1', 'channelLocks/telegram-1']) {
+        await assertFails(getDoc(doc(db, path)));
+        await assertFails(updateDoc(doc(db, path), { uid }));
+        await assertFails(deleteDoc(doc(db, path)));
+      }
+      // חיבור עצמי של חשבון הודעות היה עוקף אימות דו-שלבי
+      await assertFails(setDoc(doc(db, 'channelLinks/telegram-2'), { uid, channel: 'telegram', chatId: '2' }));
+      await assertFails(getDocs(query(collection(db, 'channelLinks'), where('uid', '==', uid))));
+    }
+  });
+
+  it('אישור התיק לטלגרם נכתב רק מהשרת; שדות אחרים בתיק עדיין ניתנים לעדכון', async () => {
+    await assertFails(updateDoc(doc(fs('partner'), casePath), { messaging: true }));
+    await assertFails(updateDoc(doc(fs('editor'), casePath), { messaging: true }));
+    await assertSucceeds(updateDoc(doc(fs('partner'), casePath), { title: 'שם חדש' }));
+  });
+
+  it('לקוח לא יכול לשייך מסמך לערוץ הודעות', async () => {
+    const data = {
+      name: 'a.pdf',
+      storagePath: `${casePath}/documents/ch1-a.pdf`,
+      contentType: 'application/pdf',
+      size: 10,
+      uploadedBy: 'editor',
+      uploadedAt: serverTimestamp(),
+      status: 'uploaded',
+    };
+    await assertFails(setDoc(doc(fs('editor'), `${casePath}/documents/ch1`), { ...data, channel: { origin: 'x' } }));
+    await assertSucceeds(setDoc(doc(fs('editor'), `${casePath}/documents/ch1`), data));
+  });
+});

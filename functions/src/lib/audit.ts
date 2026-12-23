@@ -26,7 +26,13 @@ export type AuditAction =
   | 'template.updated'
   | 'booklet.created'
   | 'booklet.downloaded'
-  | 'protocol.viewed';
+  | 'protocol.viewed'
+  | 'case.messaging'
+  | 'channel.linked'
+  | 'channel.unlinked'
+  | 'channel.termsAccepted'
+  | 'draft.sent'
+  | 'edit.sent';
 
 export interface AuditEvent {
   action: AuditAction;

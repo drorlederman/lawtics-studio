@@ -89,6 +89,8 @@ export interface CaseDoc {
   deadlines?: Deadline[];
   notes?: string;
   updatedAt?: unknown;
+  /** אחראי התיק אישר לעבוד עליו דרך טלגרם */
+  messaging?: boolean;
   myRole: CaseRole;
 }
 

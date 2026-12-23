@@ -129,6 +129,30 @@ export const shareCase = onCall(callOpts(), async (req) => {
   });
 });
 
+/**
+ * אישור לעבוד על התיק דרך ערוצי הודעות (טלגרם). כבוי כברירת מחדל, ורק אחראי התיק מפעיל,
+ * כי מהרגע הזה מסמכים של התיק עוברים גם אצל ספק ההודעות.
+ */
+export const setCaseMessaging = onCall(callOpts(), async (req) => {
+  const user = requireUser(req);
+  const input = parse(z.object({ orgId: id, caseId: id, enabled: z.boolean() }), req.data);
+  return db.runTransaction(async (tx) => {
+    const caseRef = db.doc(`orgs/${input.orgId}/cases/${input.caseId}`);
+    const [me, access, c] = await Promise.all([
+      tx.get(db.doc(`orgs/${input.orgId}/members/${user.uid}`)),
+      tx.get(caseRef.collection('access').doc(user.uid)),
+      tx.get(caseRef),
+    ]);
+    if (!canShareCase(me.data() as Parameters<typeof canShareCase>[0], access.get('role') as CaseRole | undefined)) {
+      throw new HttpsError('permission-denied', 'רק אחראי התיק יכול לאשר עבודה בטלגרם');
+    }
+    if (!c.exists) throw new HttpsError('not-found', 'התיק לא נמצא');
+    tx.update(caseRef, { messaging: input.enabled });
+    writeAudit(input.orgId, { action: 'case.messaging', actorUid: user.uid, caseId: input.caseId, details: { enabled: input.enabled } }, tx);
+    return { ok: true };
+  });
+});
+
 /** הסרת גישה לתיק. אחראי תיק בלבד, ולא ניתן להסיר את האחראי האחרון. */
 export const unshareCase = onCall(callOpts(), async (req) => {
   const user = requireUser(req);

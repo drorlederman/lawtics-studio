@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { useAuth } from '@/lib/auth';
 import { call, firebase } from '@/lib/firebase';
+import { setCaseMessaging } from '@/lib/messaging';
 import { CASE_ROLE_LABELS, errorMessage, type CaseDoc, type CaseRole, type Member } from '@/lib/types';
 
 const shareCase = call<{ orgId: string; caseId: string; uid: string; role: CaseRole }, { ok: true }>('shareCase');
@@ -25,6 +26,20 @@ export function Sharing({ c }: { c: CaseDoc }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [messaging, setMessaging] = useState(c.messaging === true);
+  async function onMessaging(enabled: boolean) {
+    setError('');
+    setBusy(true);
+    try {
+      await setCaseMessaging({ orgId: c.orgId, caseId: c.id, enabled });
+      setMessaging(enabled);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const [version, setVersion] = useState(0);
   const load = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -34,9 +49,11 @@ export function Sharing({ c }: { c: CaseDoc }) {
     Promise.all([
       getDocs(collection(db, 'orgs', c.orgId, 'cases', c.id, 'access')),
       getDocs(collection(db, 'orgs', c.orgId, 'members')),
+      getDoc(doc(db, 'orgs', c.orgId, 'cases', c.id)),
     ])
-      .then(([a, m]) => {
+      .then(([a, m, fresh]) => {
         if (!alive) return;
+        setMessaging(fresh.get('messaging') === true);
         setAccess(a.docs.map((d) => ({ uid: d.id, role: d.get('role') as CaseRole })));
         setMembers(m.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<Member, 'uid'>) })));
       })
@@ -137,6 +154,15 @@ export function Sharing({ c }: { c: CaseDoc }) {
           </button>
         </form>
       )}
+      <h3>טלגרם</h3>
+      <label className="check">
+        <input type="checkbox" checked={messaging} disabled={busy} onChange={(e) => void onMessaging(e.target.checked)} />
+        <span>עבודה על התיק דרך טלגרם</span>
+      </label>
+      <p className="muted small">
+        מי שיש לו הרשאת עריכה בתיק וחיבר טלגרם יוכל לשלוח אליו מסמכים ולקבל ממנו קבצים בצ&apos;אט. הקבצים וההודעות נשמרים גם בטלגרם,
+        מחוץ למערכת. לא מומלץ לתיקים רגישים במיוחד.
+      </p>
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   );

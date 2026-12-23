@@ -13,6 +13,8 @@ import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { requireQuota } from '../lib/quota';
+import { deliverResult } from '../channels/deliver';
+import type { ChannelOrigin } from '../channels/store';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -55,60 +57,65 @@ async function resolveSource(casePath: string, src: Source): Promise<{ path: str
   return { path: `${casePath}/generated/${coll}/${src.id}.docx`, name };
 }
 
+const editInput = z.object({
+  orgId: id,
+  caseId: id,
+  source: sourceSchema,
+  instructions: z.string().trim().max(5000).default(''),
+  mode: z.enum(['track', 'direct']).default('track'),
+  withComments: z.boolean().default(true),
+  applyComments: z.boolean().default(false),
+  author: z.string().trim().max(100).default(''),
+});
+
 export const requestEdit = onCall(
   { region: REGION, enforceAppCheck: !isEmulator() && ENFORCE_APP_CHECK.value() },
   async (req) => {
     const user = requireUser(req);
-    const input = parse(
-      z.object({
-        orgId: id,
-        caseId: id,
-        source: sourceSchema,
-        instructions: z.string().trim().max(5000).default(''),
-        mode: z.enum(['track', 'direct']).default('track'),
-        withComments: z.boolean().default(true),
-        applyComments: z.boolean().default(false),
-        author: z.string().trim().max(100).default(''),
-      }),
-      req.data,
-    );
-    const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
-    const [member, access] = await Promise.all([
-      getMember(input.orgId, user.uid),
-      db.doc(`${casePath}/access/${user.uid}`).get(),
-    ]);
-    if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
-    const src = await resolveSource(casePath, input.source);
-    if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
-    await requireQuota(user.uid, 'edit');
-    await requireBudget(input.orgId, user.uid);
-
+    const input = parse(editInput, req.data);
     const author = input.author || String(req.auth?.token.name ?? '') || 'Lawtics';
-    const ref = db.collection(`${casePath}/edits`).doc();
-    const batch = db.batch();
-    batch.set(ref, {
-      createdBy: user.uid,
-      source: input.source,
-      sourceName: String(src.name).slice(0, 300),
-      instructions: input.instructions,
-      mode: input.mode,
-      withComments: input.withComments,
-      applyComments: input.applyComments,
-      author,
-      status: 'queued',
-      createdAt: FieldValue.serverTimestamp(),
-    });
-    batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
-      action: 'edit.requested',
-      actorUid: user.uid,
-      caseId: input.caseId,
-      details: { targetId: ref.id, source: input.source },
-      at: FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
-    return { editId: ref.id };
+    return { editId: await createEdit(user.uid, { ...input, author }) };
   },
 );
+
+/** הבדיקות והכתיבה עצמן, משותפות לאתר ולערוצי ההודעות. מי שקורא אחראי שהמשתמש מאומת. */
+export async function createEdit(uid: string, input: z.infer<typeof editInput>, channel?: ChannelOrigin): Promise<string> {
+  const casePath = `orgs/${input.orgId}/cases/${input.caseId}`;
+  const [member, access] = await Promise.all([
+    getMember(input.orgId, uid),
+    db.doc(`${casePath}/access/${uid}`).get(),
+  ]);
+  if (!canEditCase(member, access.get('role'))) throw new HttpsError('permission-denied', 'אין הרשאת עריכה בתיק');
+  const src = await resolveSource(casePath, input.source);
+  if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
+  await requireQuota(uid, 'edit');
+  await requireBudget(input.orgId, uid);
+
+  const ref = db.collection(`${casePath}/edits`).doc();
+  const batch = db.batch();
+  batch.set(ref, {
+    createdBy: uid,
+    source: input.source,
+    sourceName: String(src.name).slice(0, 300),
+    instructions: input.instructions,
+    mode: input.mode,
+    withComments: input.withComments,
+    applyComments: input.applyComments,
+    author: input.author,
+    ...(channel ? { channel } : {}),
+    status: 'queued',
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  batch.set(db.collection(`orgs/${input.orgId}/audit`).doc(), {
+    action: 'edit.requested',
+    actorUid: uid,
+    caseId: input.caseId,
+    details: { targetId: ref.id, source: input.source },
+    at: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+  return ref.id;
+}
 
 export const onEditRequested = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/edits/{editId}' },
@@ -211,6 +218,7 @@ export const onEditRequested = onDocumentCreated(
         .update({ status: 'failed', processingError: /429|quota exceeded/i.test(msg) ? 'model-quota' : code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
     }
+    await deliverResult('edit', { orgId, caseId }, editId);
   },
 );
 
