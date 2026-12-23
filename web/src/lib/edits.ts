@@ -24,6 +24,7 @@ export interface EditDoc {
   instructions: string;
   mode: 'track' | 'direct';
   withComments: boolean;
+  applyComments?: boolean;
   author: string;
   status: EditStatus;
   summary?: string;
@@ -31,6 +32,7 @@ export interface EditDoc {
   applied?: number;
   failedCount?: number;
   comments?: number;
+  handledComments?: number;
   outputPath?: string;
   processingError?: string;
   processingErrorDetail?: string;
@@ -51,11 +53,12 @@ export const EDIT_ERRORS: Record<string, string> = {
   'too-long': 'רשימת השינויים ארוכה מדי לבקשה אחת. נסו לצמצם את ההיקף.',
   'too-large': 'הקובץ גדול מדי לעריכה (עד 20MB).',
   'not-docx': 'הקובץ אינו מסמך Word תקין.',
+  'no-comments': 'לא נמצאו בקובץ הערות פתוחות לביצוע. כתבו מה לשנות ונסו שוב.',
   failed: 'העריכה נכשלה. נסו שוב.',
 };
 
 export const requestEdit = call<
-  { orgId: string; caseId: string; source: EditSource; instructions: string; mode: 'track' | 'direct'; withComments: boolean; author: string },
+  { orgId: string; caseId: string; source: EditSource; instructions: string; mode: 'track' | 'direct'; withComments: boolean; applyComments: boolean; author: string },
   { editId: string }
 >('requestEdit');
 

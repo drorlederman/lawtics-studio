@@ -1,9 +1,11 @@
 import { DOMParser, XMLSerializer, type Document as XDoc, type Element as XEl, type Node as XNode } from '@xmldom/xmldom';
 import JSZip from 'jszip';
+import { markCommentsDone, readComments, SYSTEM_INITIALS, type ExistingComment } from './comments';
+import { numberLabels } from './numbering';
 
 /**
  * מנוע עריכה ל-DOCX קיים: מחיל רשימת שינויים מדויקת (טקסט ישן -> טקסט חדש בפסקה מסוימת)
- * כסימוני Word של הוספה ומחיקה (w:ins / w:del) או כשינוי ישיר, ומוסיף הערות בשוליים.
+ * כסימוני Word של הוספה ומחיקה (w:ins / w:del) או כשינוי ישיר, מוסיף פסקאות חדשות והערות בשוליים.
  * העיצוב הקיים נשמר: הטקסט החדש מקבל את עיצוב הריצה שהוא מחליף.
  */
 
@@ -16,6 +18,14 @@ export interface Edit {
   find: string;
   replace: string;
 }
+/** פסקה חדשה (למשל סעיף שנוסף). כמה הוספות אחרי אותה פסקה נכנסות לפי הסדר */
+export interface Insert {
+  /** מספר הפסקה שאחריה נכנסת הפסקה החדשה; -1 = בתחילת המסמך */
+  after: number;
+  /** פסקה קיימת שהעיצוב והמספור שלה מועתקים */
+  like: number;
+  text: string;
+}
 export interface Comment {
   paragraph: number;
   anchor: string;
@@ -25,12 +35,18 @@ export interface ApplyOptions {
   mode: 'track' | 'direct';
   author: string;
   date?: Date;
+  inserts?: Insert[];
+  /** הערות קיימות בקובץ שטופלו, ויסומנו ב-Word כ"טופל" */
+  resolveComments?: string[];
 }
 export interface ApplyResult {
   buffer: Buffer;
   applied: number;
   failed: Array<{ paragraph: number; find: string; reason: string }>;
   comments: number;
+  inserted: number;
+  failedInserts: Array<{ insert: Insert; reason: string }>;
+  resolvedComments: number;
 }
 
 const els = (parent: XEl | XDoc, name: string) => Array.from(parent.getElementsByTagNameNS(W, name)) as XEl[];
@@ -95,12 +111,35 @@ export function bodyParagraphs(doc: XDoc): XEl[] {
   });
 }
 
-export async function readParagraphs(buf: Buffer): Promise<string[]> {
+export interface DocxContent {
+  paragraphs: string[];
+  /** המספר שמוצג ליד כל פסקה ממוספרת, או ריק */
+  labels: string[];
+  comments: ExistingComment[];
+}
+
+async function parsePart(zip: JSZip, name: string): Promise<XDoc | null> {
+  const xml = await readPart(zip, name);
+  return xml ? new DOMParser().parseFromString(xml, 'text/xml') : null;
+}
+
+export async function readDocx(buf: Buffer): Promise<DocxContent> {
   const zip = await JSZip.loadAsync(buf);
-  const xml = await readPart(zip, 'word/document.xml');
-  if (!xml) throw new Error('not a docx');
-  const doc = new DOMParser().parseFromString(xml, 'text/xml');
-  return bodyParagraphs(doc).map(paragraphText);
+  const doc = await parsePart(zip, 'word/document.xml');
+  if (!doc) throw new Error('not a docx');
+  const paras = bodyParagraphs(doc);
+  const [numbering, styles, comments, ext] = await Promise.all(
+    ['word/numbering.xml', 'word/styles.xml', 'word/comments.xml', 'word/commentsExtended.xml'].map((n) => parsePart(zip, n)),
+  );
+  return {
+    paragraphs: paras.map(paragraphText),
+    labels: numberLabels(paras, numbering, styles),
+    comments: readComments(paras, comments, ext, (r) => runText(r).text),
+  };
+}
+
+export async function readParagraphs(buf: Buffer): Promise<string[]> {
+  return (await readDocx(buf)).paragraphs;
 }
 
 /** חלק XML בקובץ, עם תקרה לגודל אחרי פריסה (הגנה מפצצת zip) */
@@ -185,11 +224,86 @@ function newRun(doc: XDoc, model: XEl | null, text: string, deleted = false): XE
   for (const ch of els(rPr, 'rPrChange')) rPr.removeChild(ch);
   if (/[\u0590-\u05FF]/.test(text)) ensureRtl(doc, rPr);
   if (rPr.childNodes.length) r.appendChild(rPr);
-  const t = doc.createElementNS(W, deleted ? 'w:delText' : 'w:t');
-  t.setAttribute('xml:space', 'preserve');
-  t.appendChild(doc.createTextNode(text));
-  r.appendChild(t);
+  // ירידת שורה בתוך w:t מוצגת ב-Word כרווח; צריך w:br
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (i > 0) r.appendChild(doc.createElementNS(W, 'w:br'));
+    if (!line && text) return;
+    const t = doc.createElementNS(W, deleted ? 'w:delText' : 'w:t');
+    t.setAttribute('xml:space', 'preserve');
+    t.appendChild(doc.createTextNode(line));
+    r.appendChild(t);
+  });
   return r;
+}
+
+/** הריצה עם הטקסט הארוך ביותר: העיצוב הרגיל של הפסקה, גם כשהמילים הראשונות מודגשות */
+function mainRun(p: XEl): XEl | null {
+  let best: XEl | null = null;
+  let len = 0;
+  for (const r of paragraphRuns(p)) {
+    const n = runText(r).text.trim().length;
+    if (n > len) [best, len] = [r, n];
+  }
+  return best;
+}
+
+/** סימון מעקב שינויים על סימן הפסקה עצמו (w:pPr/w:rPr/w:ins או w:del) */
+function markParagraph(doc: XDoc, p: XEl, revision: XEl) {
+  let pPr = kids(p).find((k) => local(k) === 'pPr');
+  if (!pPr) {
+    pPr = doc.createElementNS(W, 'w:pPr');
+    p.insertBefore(pPr, p.firstChild);
+  }
+  let rPr = kids(pPr).find((k) => local(k) === 'rPr');
+  if (!rPr) {
+    rPr = doc.createElementNS(W, 'w:rPr');
+    // לפי הסכמה, rPr בא לפני sectPr ו-pPrChange
+    pPr.insertBefore(rPr, kids(pPr).find((k) => ['sectPr', 'pPrChange'].includes(local(k) ?? '')) ?? null);
+  }
+  // ins לפני del, ושניהם לפני כל השאר
+  const first = local(revision) === 'del' ? kids(rPr).find((k) => local(k) === 'ins')?.nextSibling : rPr.firstChild;
+  rPr.insertBefore(revision, first === undefined ? rPr.firstChild : first);
+}
+
+const hasParagraphMark = (p: XEl, name: 'ins' | 'del') => {
+  const rPr = kids(p).filter((k) => local(k) === 'pPr').flatMap(kids).find((k) => local(k) === 'rPr');
+  return !!rPr && kids(rPr).some((k) => local(k) === name);
+};
+
+/** פסקה חדשה עם העיצוב והמספור של פסקה קיימת */
+function newParagraph(doc: XDoc, model: XEl, text: string, revision: (() => XEl) | null): XEl {
+  const p = doc.createElementNS(W, 'w:p');
+  const src = kids(model).find((k) => local(k) === 'pPr');
+  if (src) {
+    const pPr = src.cloneNode(true) as XEl;
+    for (const k of kids(pPr)) {
+      // סוף מקטע, מעבר עמוד ושינויי עיצוב במעקב שייכים לפסקה המקורית בלבד
+      if (['sectPr', 'pPrChange', 'pageBreakBefore'].includes(local(k) ?? '')) pPr.removeChild(k);
+      else if (local(k) === 'numPr') for (const c of kids(k).filter((x) => local(x) === 'ins')) k.removeChild(c);
+      else if (local(k) === 'rPr') for (const c of kids(k).filter((x) => ['ins', 'del', 'moveFrom', 'moveTo', 'rPrChange'].includes(local(x) ?? ''))) k.removeChild(c);
+    }
+    p.appendChild(pPr);
+  }
+  const r = newRun(doc, mainRun(model), text);
+  if (revision) {
+    const ins = revision();
+    ins.appendChild(r);
+    p.appendChild(ins);
+  } else p.appendChild(r);
+  return p;
+}
+
+const nextElement = (n: XNode): XEl | null => {
+  let s = n.nextSibling;
+  while (s && s.nodeType !== 1) s = s.nextSibling;
+  return s as XEl | null;
+};
+
+/** פסקה שכל תוכנה נמחק: אפשר למחוק גם אותה, אלא אם היא נושאת משהו נוסף או שהיא אחרונה במכל שלה */
+function removable(p: XEl): boolean {
+  if (paragraphRuns(p).length) return false;
+  if (els(p, 'sectPr').length || hasParagraphMark(p, 'del')) return false;
+  return nextElement(p)?.localName === 'p';
 }
 
 /** rtl במקום הנכון בסדר של CT_RPr (לפני cs, em, lang ...) */
@@ -290,6 +404,35 @@ export async function applyEdits(buf: Buffer, edits: Edit[], comments: Comment[]
   const failed: ApplyResult['failed'] = [];
   let applied = 0;
 
+  // פסקאות חדשות קודם: העיצוב מועתק מהמסמך לפני שהשינויים האחרים נוגעים בו
+  const failedInserts: ApplyResult['failedInserts'] = [];
+  const lastAfter = new Map<number, XEl>();
+  let inserted = 0;
+  for (const it of opts.inserts ?? []) {
+    const text = xmlSafe(it.text).trim();
+    const anchor = it.after === -1 ? paras[0] : paras[it.after];
+    if (!anchor || !text) {
+      failedInserts.push({ insert: it, reason: text ? 'paragraph-not-found' : 'empty' });
+      continue;
+    }
+    const model = paras[it.like] ?? anchor;
+    // כל שורה היא פסקה (סעיף) נפרדת
+    for (const line of text.split(/\s*\n\s*/).filter(Boolean)) {
+      const track = opts.mode === 'track';
+      const p = newParagraph(doc, model, line, track ? () => mark(doc.createElementNS(W, 'w:ins')) : null);
+      const prev = lastAfter.get(it.after) ?? (it.after === -1 ? null : anchor);
+      const parent = anchor.parentNode as XEl;
+      const next = prev ? prev.nextSibling : anchor;
+      // דחיית ההוספה מאחדת את הפסקה עם זו שאחריה. כשאין אחריה פסקה (סוף תא או סוף מסמך)
+      // מסמנים את סימן הפסקה הקודם, כמו ש-Word עושה כשלוחצים Enter בסוף הטקסט.
+      const markOn = prev && nextElement(prev)?.localName !== 'p' && !hasParagraphMark(prev, 'ins') ? prev : p;
+      parent.insertBefore(p, next);
+      if (track) markParagraph(doc, markOn, mark(doc.createElementNS(W, 'w:ins')));
+      lastAfter.set(it.after, p);
+    }
+    inserted++;
+  }
+
   for (const ed of edits) {
     const p = paras[ed.paragraph];
     const fail = (reason: string) => failed.push({ paragraph: ed.paragraph, find: ed.find, reason });
@@ -343,6 +486,11 @@ export async function applyEdits(buf: Buffer, edits: Edit[], comments: Comment[]
       if (ins) parent.insertBefore(newRun(doc, model, ins), anchor);
       for (const r of span.runs) r.parentNode!.removeChild(r);
     }
+    // סעיף שנמחק כולו: מוחקים גם את הפסקה, אחרת נשאר מספר סעיף ריק
+    if (del && !ins && removable(p)) {
+      if (opts.mode === 'track') markParagraph(doc, p, mark(doc.createElementNS(W, 'w:del')));
+      else p.parentNode!.removeChild(p);
+    }
     applied++;
   }
 
@@ -351,7 +499,7 @@ export async function applyEdits(buf: Buffer, edits: Edit[], comments: Comment[]
     const c = await ensureComments(zip);
     for (const cm of comments) {
       const p = paras[cm.paragraph];
-      if (!p || !cm.text.trim()) continue;
+      if (!p?.parentNode || !cm.text.trim()) continue;
       const text = paragraphText(p);
       let at = cm.anchor ? text.indexOf(cm.anchor) : -1;
       let len = cm.anchor.length;
@@ -384,7 +532,7 @@ export async function applyEdits(buf: Buffer, edits: Edit[], comments: Comment[]
       com.setAttribute('w:id', id);
       com.setAttribute('w:author', author);
       com.setAttribute('w:date', date);
-      com.setAttribute('w:initials', author.slice(0, 2));
+      com.setAttribute('w:initials', SYSTEM_INITIALS);
       for (const line of xmlSafe(cm.text).split('\n')) {
         const cp = c.doc.createElementNS(W, 'w:p');
         const pPr = c.doc.createElementNS(W, 'w:pPr');
@@ -407,9 +555,18 @@ export async function applyEdits(buf: Buffer, edits: Edit[], comments: Comment[]
     zip.file('word/comments.xml', new XMLSerializer().serializeToString(c.doc));
   }
 
+  let resolvedComments = 0;
+  if (opts.resolveComments?.length) {
+    const [com, ext] = [await parsePart(zip, 'word/comments.xml'), await parsePart(zip, 'word/commentsExtended.xml')];
+    if (com && ext) {
+      resolvedComments = markCommentsDone(com, ext, opts.resolveComments);
+      if (resolvedComments) zip.file('word/commentsExtended.xml', new XMLSerializer().serializeToString(ext));
+    }
+  }
+
   zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
   const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  return { buffer: out, applied, failed, comments: added };
+  return { buffer: out, applied, failed, comments: added, inserted, failedInserts, resolvedComments };
 }
 
 /** הצאצא הראשון של הפסקה שאינו pPr, כדי להכניס טקסט בתחילת פסקה */
