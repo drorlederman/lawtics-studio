@@ -32,6 +32,8 @@ export interface AuditEntry {
 
 export const AUDIT_LABELS: Record<string, string> = {
   'org.created': 'יצירת ארגון',
+  'org.updated': 'עדכון ארגון',
+  'guest.claimed': 'העברת מסמכים מהבוט לחשבון',
   'member.invited': 'הזמנת משתמש',
   'member.joined': 'הצטרפות לארגון',
   'member.roleChanged': 'שינוי תפקיד',
@@ -64,7 +66,7 @@ export const AUDIT_LABELS: Record<string, string> = {
 };
 
 export const AUDIT_GROUPS: Record<string, string[]> = {
-  'הרשאות ומשתמשים': ['org.created', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared', 'case.messaging', 'channel.linked', 'channel.unlinked', 'channel.termsAccepted'],
+  'הרשאות ומשתמשים': ['org.created', 'org.updated', 'guest.claimed', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared', 'case.messaging', 'channel.linked', 'channel.unlinked', 'channel.termsAccepted'],
   'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded', 'protocol.viewed', 'draft.sent', 'edit.sent'],
   'יצירה': ['case.created', 'document.uploaded', 'draft.requested', 'edit.requested', 'booklet.created', 'library.contributed'],
 };

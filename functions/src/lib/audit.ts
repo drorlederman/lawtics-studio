@@ -31,6 +31,7 @@ export type AuditAction =
   | 'channel.linked'
   | 'channel.unlinked'
   | 'channel.termsAccepted'
+  | 'guest.claimed'
   | 'draft.sent'
   | 'edit.sent';
 

@@ -67,6 +67,13 @@ export interface Link {
   pending?: PendingDraft;
   awaitingRequest?: boolean;
   held?: Held;
+  /** שיחה בלי חשבון: המרחב הפרטי שלה, והשימוש האחרון (לפיו היא נמחקת) */
+  guestOrg?: string;
+  guestActiveAt?: Timestamp;
+  awaitingCase?: boolean;
+  awaitingEmail?: boolean;
+  /** קוד שנשלח למייל בפתיחת חשבון (נשמר hash בלבד) */
+  emailCode?: { email: string; hash: string; until: Timestamp; tries: number };
   /** הבקשה האחרונה שעדיין רצה */
   working?: { path: string; at: Timestamp };
 }
@@ -91,6 +98,8 @@ export async function loadLink(id: string): Promise<LinkState> {
   if (!snap.exists) return { state: 'none' };
   const link = snap.data() as Link;
   if (link.expiresAt.toMillis() <= Date.now()) return { state: 'expired' };
+  // לשיחה אנונימית אין חשבון לבדוק. היא מגיעה רק למרחב שנפתח עבורה.
+  if (link.guestOrg) return { state: 'ok', link };
   return (await accountEmail(link.uid, link.authTime)) ? { state: 'ok', link } : { state: 'expired' };
 }
 
@@ -171,7 +180,7 @@ export async function createToken(uid: string, channel: Channel, authTime: numbe
   return token;
 }
 
-export type Redeemed = { state: 'ok'; email: string; origin: string } | { state: 'invalid' | 'other-account' };
+export type Redeemed = { state: 'ok'; email: string; origin: string } | { state: 'invalid' | 'other-account' | 'guest' };
 
 /**
  * מימוש קישור חד-פעמי. מחליף חיבור קודם של אותו משתמש, אבל לא חיבור פעיל של חשבון אחר:
@@ -196,6 +205,8 @@ export async function redeemToken(token: string, channel: Channel, chatId: strin
       tx.get(db.collection('channelLinks').where('uid', '==', uid).where('channel', '==', channel)),
     ]);
     if (!t.exists || t.get('channel') !== channel || t.get('expireAt').toMillis() <= Date.now()) return invalid;
+    // מסמכים אנונימיים לא עוברים בשקט לחשבון שמאחורי הקישור, וגם לא נעלמים
+    if (mine.get('guestOrg')) return { state: 'guest' } as const;
     if (mine.exists && mine.get('uid') !== uid && mine.get('expiresAt').toMillis() > Date.now()) return { state: 'other-account' } as const;
     tx.delete(tokenRef);
     existing.docs.filter((d) => d.id !== id).forEach((d) => tx.delete(d.ref));

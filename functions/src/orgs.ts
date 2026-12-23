@@ -4,6 +4,8 @@ import { APP_URL, ENFORCE_APP_CHECK, INVITE_TTL_DAYS, REGION, isEmulator } from 
 import { auditInBatch, writeAudit, type AuditEvent } from './lib/audit';
 import { db, FieldValue, Timestamp } from './lib/firebase';
 import { getMember, parse, requireUser } from './lib/guard';
+import { prepareClaim } from './lib/guests';
+import { sendText } from './channels/telegram';
 import {
   ORG_ROLES,
   TRACKS,
@@ -53,6 +55,29 @@ const roleLabel = (r: OrgRole) =>
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+type InviteParams = Parameters<typeof createInvite>[0];
+
+/** רשומת הזמנה וקישור. נשמר רק ה-hash של הטוקן. */
+export function newInvite(params: InviteParams, emailStatus: 'queued' | 'not-configured') {
+  const token = newToken();
+  return {
+    ref: db.collection(`orgs/${params.orgId}/invites`).doc(),
+    data: {
+      email: params.email,
+      role: params.role,
+      orgId: params.orgId,
+      orgName: params.orgName,
+      status: 'pending',
+      emailStatus,
+      tokenHash: hashToken(token),
+      invitedBy: params.invitedBy,
+      createdAt: FieldValue.serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000),
+    },
+    link: `${APP_URL.value()}/invite?token=${encodeURIComponent(token)}`,
+  };
+}
+
 async function createInvite(params: {
   orgId: string;
   orgName: string;
@@ -60,25 +85,12 @@ async function createInvite(params: {
   role: OrgRole;
   invitedBy: string;
 }, audit?: AuditEvent) {
-  const token = newToken();
-  const ref = db.collection(`orgs/${params.orgId}/invites`).doc();
+  const { ref, data, link } = newInvite(params, 'queued');
   // ההזמנה והרישום ביומן נכתבים יחד
   const batch = db.batch();
   if (audit) auditInBatch(batch, params.orgId, audit);
-  batch.set(ref, {
-    email: params.email,
-    role: params.role,
-    orgId: params.orgId,
-    orgName: params.orgName,
-    status: 'pending',
-    emailStatus: 'queued',
-    tokenHash: hashToken(token),
-    invitedBy: params.invitedBy,
-    createdAt: FieldValue.serverTimestamp(),
-    expiresAt: Timestamp.fromMillis(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000),
-  });
+  batch.set(ref, data);
   await batch.commit();
-  const link = `${APP_URL.value()}/invite?token=${encodeURIComponent(token)}`;
   await queueInviteEmail(params.email, params.orgName, link, params.role, ref.path);
   return { inviteId: ref.id, link };
 }
@@ -154,6 +166,8 @@ export const inviteMember = onCall(callOpts(), async (req) => {
   if (!existing.empty) throw new HttpsError('already-exists', 'המשתמש כבר חבר בארגון');
 
   const org = await db.doc(`orgs/${input.orgId}`).get();
+  // כל מוזמן נרשם עם ניסיון חינמי משלו, ולכן ארגון בניסיון לא מזמין
+  if (org.get('plan') === 'trial') throw new HttpsError('failed-precondition', 'אי אפשר להזמין משתמשים בתקופת הניסיון');
   const result = await createInvite({
     orgId: input.orgId,
     orgName: org.get('name'),
@@ -201,7 +215,9 @@ export const acceptInvite = onCall(callOpts(), async (req) => {
   if (found.empty) throw new HttpsError('not-found', 'ההזמנה לא נמצאה');
   const inviteRef = found.docs[0].ref;
 
-  return db.runTransaction(async (tx) => {
+  let guestChat = '';
+  const result = await db.runTransaction(async (tx) => {
+    guestChat = '';
     const invite = await tx.get(inviteRef);
     const data = invite.data()!;
     if (data.status !== 'pending') throw new HttpsError('failed-precondition', 'ההזמנה כבר נוצלה או בוטלה');
@@ -213,9 +229,14 @@ export const acceptInvite = onCall(callOpts(), async (req) => {
     }
     const memberRef = db.doc(`orgs/${data.orgId}/members/${user.uid}`);
     const [existing, org] = await Promise.all([tx.get(memberRef), tx.get(db.doc(`orgs/${data.orgId}`))]);
+    if (!org.exists) throw new HttpsError('not-found', 'ההזמנה לא נמצאה');
     if (existing.exists) throw new HttpsError('already-exists', 'כבר חבר בארגון');
     // ארגון מושעה לא מקבל חברים חדשים
     if (org.get('status') === 'suspended') throw new HttpsError('failed-precondition', 'הארגון מושעה');
+
+    // מרחב שנפתח בבוט בלי הרשמה: התיקים עוברים למי שנרשם
+    if (org.get('plan') === 'trial' && org.get('kind') !== 'guest') throw new HttpsError('failed-precondition', 'הארגון בתקופת ניסיון ולא מקבל משתמשים');
+    const claimGuest = org.get('kind') === 'guest' ? await prepareClaim(tx, org, user.uid) : null;
 
     tx.set(memberRef, {
       role: data.role,
@@ -232,8 +253,17 @@ export const acceptInvite = onCall(callOpts(), async (req) => {
     );
     tx.update(inviteRef, { status: 'accepted', acceptedBy: user.uid, acceptedAt: FieldValue.serverTimestamp() });
     writeAudit(data.orgId, { action: 'member.joined', actorUid: user.uid, details: { role: data.role } }, tx);
-    return { orgId: data.orgId as string, orgName: data.orgName as string };
+    if (claimGuest) {
+      claimGuest();
+      guestChat = String(org.get('guestLink') ?? '').replace(/^telegram-/, '');
+    } else tx.set(db.doc(`userStats/${user.uid}`), { trialOnly: false }, { merge: true });
+    return { orgId: data.orgId as string, orgName: data.orgName as string, fromBot: !!claimGuest };
   });
+  // הודעה בצ'אט שממנו המסמכים עברו; כשל בשליחה לא מבטל את ההצטרפות
+  if (guestChat) {
+    await sendText(guestChat, `המסמכים שלך עברו לחשבון באתר. כדי להמשיך לעבוד עליהם מכאן, מחברים את הטלגרם בדף הזה: ${APP_URL.value()}/messaging`).catch(() => undefined);
+  }
+  return result;
 });
 
 /** שינוי תפקיד או השעיה של חבר ארגון (מנהל ארגון בלבד). */

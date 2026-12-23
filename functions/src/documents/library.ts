@@ -12,6 +12,7 @@ import { writeAudit } from '../lib/audit';
 import { addedWords, findLeaks, redact, redactShort } from './redact';
 import { checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
+import { consumeTrialUnit, isTrialOnly } from '../lib/quotas';
 
 /**
  * ספריות דוגמאות:
@@ -93,7 +94,7 @@ export const onPersonalExampleCreated = onDocumentCreated(
   async (e) => {
     const { uid, exampleId } = e.params;
     setUsageContext({ uid, feature: 'library' });
-    if (!(await consumeQuota(uid, 'example')) || (await checkBudget(undefined, uid).then(() => false, () => true))) {
+    if (!(await consumeQuota(uid, 'example')) || (await checkBudget(undefined, uid).then(() => consumeTrialUnit(undefined, uid, 'documents')).then(() => false, () => true))) {
       await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
       return;
     }
@@ -110,7 +111,7 @@ export const onOrgExampleCreated = onDocumentCreated(
     if (
       typeof author !== 'string' ||
       !(await consumeQuota(author, 'example')) ||
-      (await checkBudget(orgId, author).then(() => false, () => true))
+      (await checkBudget(orgId, author).then(() => consumeTrialUnit(orgId, author, 'documents')).then(() => false, () => true))
     ) {
       await e.data?.ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
       return;
@@ -175,6 +176,7 @@ export const proposeGlobalExample = onCall({ ...callOpts(), memory: '512MiB', ti
     z.object({ kind: z.enum(['personal', 'org']), orgId: idSchema.nullish(), exampleId: idSchema }),
     req.data,
   );
+  if (await isTrialOnly(user.uid)) throw new HttpsError('failed-precondition', 'הספרייה הכללית פתוחה אחרי תקופת הניסיון');
   const { ex, textPath } = await loadOwnExample(user.uid, input);
   await requireQuota(user.uid, 'globalProposal');
   await requireBudget(input.kind === 'org' ? (input.orgId ?? undefined) : undefined, user.uid);

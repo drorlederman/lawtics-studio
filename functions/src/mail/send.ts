@@ -33,6 +33,25 @@ async function transport(): Promise<Transporter | null> {
   return t;
 }
 
+export const mailReady = () => transport().then((t) => isEmulator() || !!t, () => false);
+
+/** שליחה מיידית, למייל שהמשתמש מחכה לו. false אם השליחה לא מוגדרת או נכשלה. */
+export async function sendMailNow(to: string, subject: string, text: string): Promise<boolean> {
+  if (isEmulator()) {
+    await db.doc('emulatorMail/last').set({ to, subject, text });
+    return true;
+  }
+  try {
+    const t = await transport();
+    if (!t) return false;
+    await t.sendMail({ from: MAIL_FROM.value(), to, subject, text });
+    return true;
+  } catch (err) {
+    logger.error('mail send failed', { code: (err as { code?: string }).code ?? 'error' });
+    return false;
+  }
+}
+
 export const onMailQueued = onDocumentCreated({ region: REGION, document: 'mail/{mailId}', retry: false }, async (event) => {
   const snap = event.data;
   if (!snap) return;

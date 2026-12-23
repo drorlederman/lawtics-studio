@@ -160,6 +160,16 @@ service cloud.firestore {
     match /channelTokens/{tokenHash} {
       allow read, write: if false;
     }
+    match /guestDeletions/{orgId} {
+      allow read, write: if false;
+    }
+    // מכסות ומוני שימוש: נכתבים ונקראים רק בשרת, גם עבור מנהל מערכת (מסך הניהול עובר בפונקציה)
+    match /userLimits/{userId} {
+      allow read, write: if false;
+    }
+    match /userStats/{userId} {
+      allow read, write: if false;
+    }
     match /channelLocks/{lockId} {
       allow read, write: if false;
     }
@@ -168,11 +178,20 @@ service cloud.firestore {
     }
 
     // ספרייה כללית: קריאה לכל משתמש מאומת, כתיבה רק מהשרת (אחרי השחרה ואישור)
+    // כל אחד יכול להירשם דרך הבוט, ולכן מי שכל השימוש שלו בניסיון לא קורא את הספרייה הכללית
+    // גם מי שנרשם ועוד לא הצטרף לאף ארגון (אין לו רשומת users עם orgIds) נחשב בניסיון.
+    function pastTrial() {
+      return request.auth.token.get('platformAdmin', false) == true
+        || (exists(/databases/$(database)/documents/users/$(uid()))
+          && get(/databases/$(database)/documents/users/$(uid())).data.get('orgIds', []).size() > 0
+          && !(exists(/databases/$(database)/documents/userStats/$(uid()))
+            && get(/databases/$(database)/documents/userStats/$(uid())).data.get('trialOnly', false) == true));
+    }
     match /globalLibrary/{exampleId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && pastTrial();
       allow write: if false;
       match /content/{part} {
-        allow read: if signedIn();
+        allow read: if signedIn() && pastTrial();
         allow write: if false;
       }
     }

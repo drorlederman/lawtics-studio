@@ -13,6 +13,7 @@ import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { requireQuota } from '../lib/quota';
+import { consumeUnit, refundUnit } from '../lib/quotas';
 import { deliverResult } from '../channels/deliver';
 import type { ChannelOrigin } from '../channels/store';
 
@@ -90,6 +91,7 @@ export async function createEdit(uid: string, input: z.infer<typeof editInput>, 
   if (!src) throw new HttpsError('failed-precondition', 'אפשר לערוך רק קובץ Word (DOCX) מהתיק');
   await requireQuota(uid, 'edit');
   await requireBudget(input.orgId, uid);
+  await consumeUnit(input.orgId, uid, 'edits');
 
   const ref = db.collection(`${casePath}/edits`).doc();
   const batch = db.batch();
@@ -217,6 +219,7 @@ export const onEditRequested = onDocumentCreated(
       await ref
         .update({ status: 'failed', processingError: /429|quota exceeded/i.test(msg) ? 'model-quota' : code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
+      await refundUnit(orgId, req.createdBy, 'edits').catch((e) => logger.error('refund failed', { err: String(e) }));
     }
     await deliverResult('edit', { orgId, caseId }, editId);
   },

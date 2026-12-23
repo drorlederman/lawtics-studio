@@ -77,6 +77,8 @@ export const adminSetTelegram = onCall(callOpts(), async (req) => {
           { command: 'status', description: 'מה המצב?' },
           { command: 'help', description: 'איך זה עובד' },
           { command: 'human', description: 'נציג' },
+          { command: 'privacy', description: 'פרטיות' },
+          { command: 'delete', description: 'מחיקת מסמכים שנשמרו בלי חשבון' },
           { command: 'stop', description: 'ניתוק החיבור' },
         ],
       }, token);

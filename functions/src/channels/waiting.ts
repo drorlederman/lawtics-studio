@@ -1,6 +1,8 @@
 import { logger } from 'firebase-functions/v2';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { db, FieldValue, Timestamp } from '../lib/firebase';
+import { QuotaError } from '../lib/quotas';
+import { sendQuota } from './guest';
 import { createDraft } from '../drafting/drafts';
 import { caseFor, linkByOrigin, linkRef, loadLink, patchLink, telegramSettings, type CaseKey, type ChannelOrigin, type PendingDraft } from './store';
 import { sendText } from './telegram';
@@ -79,6 +81,7 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     ];
     await sendText(chatId, ['התחלתי לכתוב. זה לוקח כמה דקות, והקובץ יגיע לכאן.', ...notes].join('\n'));
   } catch (err) {
+    if (err instanceof QuotaError) return sendQuota(chatId, err);
     if (!(err instanceof HttpsError)) throw err;
     await sendText(chatId, err.message);
   }
@@ -95,8 +98,8 @@ export async function documentFinished(key: CaseKey, docId: string): Promise<voi
     if (l && l.link.uid === d.get('uploadedBy') && (await caseFor(l.link.uid, key))) {
       await sendText(
         l.link.chatId,
-        d.get('processingError') === 'budget'
-          ? 'המסמך נשמר, אבל תקציב השימוש החודשי נגמר ולא קראתי אותו. אפשר לפנות למנהל הארגון.'
+        ['budget', 'user-quota', 'quota'].includes(d.get('processingError'))
+          ? 'המסמך נשמר, אבל מכסת השימוש נגמרה ולא קראתי אותו.'
           : `לא הצלחתי לקרוא את "${String(d.get('name') ?? '').slice(0, 100)}". אם זה צילום, כדאי לצלם שוב באור טוב ומקרוב.`,
       );
     }

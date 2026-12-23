@@ -78,7 +78,7 @@ export const adminGetOrg = onCall(callOpts(), async (req) => {
   await requirePlatformAdmin(req);
   const { orgId } = parse(z.object({ orgId: id }), req.data);
   const org = await db.doc(`orgs/${orgId}`).get();
-  if (!org.exists) throw new HttpsError('not-found', 'הארגון לא נמצא');
+  if (!org.exists || org.get('kind') === 'guest') throw new HttpsError('not-found', 'הארגון לא נמצא');
   const [members, invites, cases, usage] = await Promise.all([
     org.ref.collection('members').get(),
     org.ref.collection('invites').where('status', '==', 'pending').get(),
@@ -127,7 +127,7 @@ export const adminUpdateOrg = onCall(callOpts(), async (req) => {
   const orgRef = db.doc(`orgs/${input.orgId}`);
   await db.runTransaction(async (tx) => {
     const org = await tx.get(orgRef);
-    if (!org.exists) throw new HttpsError('not-found', 'הארגון לא נמצא');
+    if (!org.exists || org.get('kind') === 'guest') throw new HttpsError('not-found', 'הארגון לא נמצא');
     const current = org.get('status') === 'suspended' ? 'suspended' : 'active';
     const changeStatus = input.status && input.status !== current;
     const members = changeStatus ? await tx.get(orgRef.collection('members')) : null;
@@ -167,11 +167,12 @@ export const adminSetMemberRole = onCall(callOpts(), async (req) => {
   const input = parse(z.object({ orgId: id, uid: id, role: z.enum(ORG_ROLES) }), req.data);
   const ref = db.doc(`orgs/${input.orgId}/members/${input.uid}`);
   await db.runTransaction(async (tx) => {
-    const [m, admins] = await Promise.all([
+    const [m, admins, org] = await Promise.all([
       tx.get(ref),
       tx.get(db.collection(`orgs/${input.orgId}/members`).where('role', '==', 'admin')),
+      tx.get(db.doc(`orgs/${input.orgId}`)),
     ]);
-    if (!m.exists) throw new HttpsError('not-found', 'המשתמש אינו חבר בארגון');
+    if (!m.exists || org.get('kind') === 'guest') throw new HttpsError('not-found', 'המשתמש אינו חבר בארגון');
     // מנהל שהושעה רק בגלל השעיית הארגון ייחזר לפעילות, ולכן נספר
     const live = admins.docs.filter((d) => d.get('status') === 'active' || d.get('suspendedByOrg') === true);
     if (m.get('role') === 'admin' && input.role !== 'admin' && live.every((d) => d.id === input.uid)) {

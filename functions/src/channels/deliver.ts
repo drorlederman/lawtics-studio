@@ -2,6 +2,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { logger } from 'firebase-functions/v2';
 import { writeAudit } from '../lib/audit';
 import { db, FieldValue } from '../lib/firebase';
+import { checkUnit, isGuest } from '../lib/quotas';
 import { caseFor, linkByOrigin, patchLink, siteUrl, telegramSettings, type CaseKey, type ChannelOrigin } from './store';
 import { MAX_SEND, sendFile, sendText } from './telegram';
 
@@ -10,7 +11,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 export const REMINDER = 'המסמך נכתב בבינה מלאכותית ואינו ייעוץ משפטי. האחריות לבדוק אותו עם עורך דין לפני שימוש היא שלך.';
 
 const FAILURES: Record<string, string> = {
-  budget: 'תקציב השימוש החודשי נגמר. אפשר לפנות למנהל הארגון.',
+  budget: 'תקציב השימוש נגמר כרגע. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
   refused: 'לא הצלחתי להכין את המסמך הזה. אפשר לנסח את הבקשה אחרת.',
   'too-long': 'החומר ארוך מדי בשביל בקשה אחת. באתר אפשר לבחור רק חלק מהמסמכים.',
   'model-quota': 'המערכת עמוסה עכשיו. כדאי לנסות שוב בעוד כמה דקות.',
@@ -95,7 +96,7 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
     const [buf] = await getStorage().bucket().file(`${casePath}/generated/${kind}s/${id}.docx`).download();
     await patchLink(l.id, uid, { last: { ...key, kind, id, name: name.slice(0, 200) } });
     if (buf.length > MAX_SEND) {
-      await sendText(chatId, `הקובץ מוכן, אבל הוא גדול מדי לשליחה כאן. הוא מחכה בתיק: ${siteUrl('/cases')}`);
+      await sendText(chatId, `הקובץ מוכן, אבל הוא גדול מדי לשליחה כאן.${isGuest(uid) ? ' אפשר לפתוח חשבון עם /join ולהוריד אותו באתר.' : ` הוא מחכה בתיק: ${siteUrl('/cases')}`}`);
       return;
     }
     // ההורדה לוקחת זמן: בודקים שוב רגע לפני שהקובץ יוצא
@@ -105,11 +106,19 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
       await sendFile(chatId, buf, fileName(kind === 'draft' ? name : `${name} - עם תיקונים`), DOCX, caption(kind, data, c.title));
     } catch (err) {
       logger.error('channel file send failed', { kind, ...key, id, err: String(err).slice(0, 300) });
-      await sendText(chatId, `הקובץ מוכן, אבל השליחה לכאן נכשלה. הוא מחכה בתיק: ${siteUrl('/cases')}`);
+      await sendText(chatId, 'הקובץ מוכן, אבל השליחה לכאן נכשלה.', [[{ text: 'לשלוח שוב', data: `re:${id}` }]]);
       return;
     }
     const points = kind === 'draft' ? openPoints(data) : '';
     if (points && (await allowed())) await sendText(chatId, points);
+    if (isGuest(uid)) {
+      const left = await checkUnit(key.orgId, uid, 'edits').then((x) => x.left ?? 0, () => 0);
+      await sendText(
+        chatId,
+        left > 0 ? `סבבי תיקונים שנשארו: ${left}. אפשר לכתוב כמה תיקונים בהודעה אחת.` : 'סבבי התיקונים בלי חשבון נוצלו. כדי להמשיך, אפשר לפתוח חשבון, והמסמכים שלך יעברו אליו.',
+        left > 0 ? undefined : [[{ text: 'פתיחת חשבון', data: 'join' }]],
+      );
+    }
   } catch (err) {
     logger.error('channel delivery failed', { kind, ...key, id, err: String(err).slice(0, 300) });
   }

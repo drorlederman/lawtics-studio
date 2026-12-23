@@ -17,7 +17,9 @@ import { deleteChunks, indexDocument } from './semantic';
 
 import { PROCESS_OPTS } from './pipeline';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
+import { sweepGuests } from '../lib/guests';
 import { consumeQuota, requireQuota } from '../lib/quota';
+import { consumeDocument, QuotaError } from '../lib/quotas';
 import { documentFinished } from '../channels/waiting';
 
 /**
@@ -162,14 +164,17 @@ export const onDocumentUploaded = onDocumentCreated(
     }
     try {
       await checkBudget(orgId, by);
+      if (event.data) await consumeDocument(orgId, by, event.data.ref);
     } catch (err) {
-      if (!(err instanceof BudgetError)) throw err;
-      await event.data?.ref.update({ status: 'failed', processingError: 'budget' }).catch(() => undefined);
+      if (!(err instanceof BudgetError) && !(err instanceof QuotaError)) throw err;
+      await event.data?.ref.update({ status: 'failed', processingError: err instanceof QuotaError ? 'user-quota' : 'budget' }).catch(() => undefined);
       await documentFinished({ orgId, caseId }, docId);
       return;
     }
     await processDocument(orgId, caseId, docId);
     await documentFinished({ orgId, caseId }, docId);
+    // גם כשהבוט שקט, מרחבים אנונימיים שלא בשימוש נמחקים בזמן
+    await sweepGuests().catch((err) => logger.error('guest sweep failed', { err: String(err).slice(0, 300) }));
   },
 );
 
@@ -191,6 +196,8 @@ export const reprocessDocument = onCall(
     if (!docSnap.exists) throw new HttpsError('not-found', 'המסמך לא נמצא');
     await requireQuota(user.uid, 'reprocess');
     await requireBudget(input.orgId, user.uid);
+    // קובץ שעוד לא נספר (נדחה בגלל מכסה, או שהטריגר עוד לא רץ) נספר עכשיו. מסמך מוכן כבר עובד.
+    if (docSnap.get('status') !== 'ready') await consumeDocument(input.orgId, user.uid, docSnap.ref);
     setUsageContext({ orgId: input.orgId, uid: user.uid, feature: 'documents' });
     await processDocument(input.orgId, input.caseId, input.docId);
     await documentFinished({ orgId: input.orgId, caseId: input.caseId }, input.docId);

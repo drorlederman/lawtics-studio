@@ -380,6 +380,10 @@ console.log('טלגרם');
   assert.equal((await call('adminSetTelegram', { enabled: true }, adminToken)).botUsername, 'lawtics_test_bot');
   assert.equal(sent.find((m) => m.method === 'setWebhook').data.secret_token, secret);
 
+  const trial = { enabled: true, drafts: 1, edits: 1, documents: 2, userUsd: 3, dailyUsd: 10 };
+  await rejects(call('adminSetTrial', trial, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת קובע את הניסיון החינמי');
+  await call('adminSetTrial', { ...trial, enabled: false }, adminToken);
+
   assert.equal(await push({ update_id: 1, message: { ...who(DANA), text: 'היי' } }, 'wrong'), 403);
   assert.equal((await fdb.doc('channelInbox/telegram-1').get()).exists, false);
   await say(DANA, 'היי');
@@ -542,6 +546,187 @@ console.log('טלגרם');
   await rejects(call('createChannelLink', {}, lawyerToken), 'FAILED_PRECONDITION', 'כניסה שבוטלה לא יוצרת חיבור חדש');
   await call('revokeChannelLink', {}, lawyerToken);
   assert.equal((await linkRef.get()).exists, false);
+
+  // ---------- שימוש בלי חשבון ----------
+  await call('adminSetTrial', trial, adminToken);
+  const ANON = 777;
+  const guestLink = fdb.doc(`channelLinks/telegram-${ANON}`);
+  const guestButton = async () => (await until((m) => m.buttons?.[0]?.callback_data === 'guestok', 'תנאים בלי חשבון')).text;
+  const start = async () => {
+    await say(ANON, '/start');
+    await guestButton();
+    await press(ANON, 'guestok');
+    await until(has('פתחתי לך תיק'), 'התחלה בלי חשבון');
+    return (await guestLink.get()).data();
+  };
+  await upload(ANON, 'מוקדם.txt', Buffer.from('סוד'));
+  const guestTerms = await guestButton();
+  assert.ok(guestTerms.includes('/privacy') && !/תשלום|מחיר/.test(guestTerms));
+  assert.equal((await guestLink.get()).exists, false, 'שום דבר לא נשמר לפני אישור התנאים');
+  const g1 = await start();
+  assert.ok(g1.uid.startsWith('guest-') && !g1.uid.includes(String(ANON)) && g1.name === '');
+  // מרחב אנונימי לא נוגע בתיקים של אחרים
+  await press(ANON, `c:${orgId}:${caseId}`);
+  await until(has('אין לך גישה'), 'אנונימי לא מגיע לתיק של משרד');
+  await upload(ANON, 'סודי-ביותר.txt', Buffer.from('כתב תביעה: הנתבע חייב 5,000 ש"ח. '.repeat(5)));
+  await until(has('שמרתי'), 'מסמך אנונימי');
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  const gGo = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((b) => b.callback_data.startsWith('go:')).callback_data;
+  await press(ANON, gGo);
+  await until((m) => m.method === 'sendDocument', 'מסמך אנונימי ב-Word');
+  await until(has('סבבי תיקונים שנשארו: 1'), 'כמה נשאר');
+  await say(ANON, 'תוסיף סעיף חדש על הוצאות');
+  await until((m) => m.method === 'sendDocument', 'תיקון אנונימי');
+  await until(has('סבבי התיקונים בלי חשבון נוצלו'), 'סוף התיקונים');
+  await say(ANON, 'תוסיף עוד סעיף חדש');
+  const upsell = await until(has('בלי חשבון נוצל'), 'מכסה שנגמרה');
+  assert.equal(upsell.buttons[0].callback_data, 'join');
+  assert.ok(!/תשלום|מחיר|₪/.test(upsell.text));
+  console.log('  ✓ בלי חשבון: תנאים קודם, מסמך ותיקון, ואז הצעה לפתוח חשבון');
+
+  // מחיקה: הכול נעלם, והתחלה מחדש לא מחדשת את הניסיון
+  await say(ANON, '/delete');
+  const del = await until(has('למחוק את כל'), 'אישור מחיקה');
+  await press(ANON, 'del:other');
+  await press(ANON, 'keep');
+  await until(has('לא מחקתי'), 'ביטול מחיקה');
+  assert.equal((await guestLink.get()).exists, true);
+  await press(ANON, del.buttons[0].callback_data);
+  await until(has('מחקתי את כל'), 'מחיקה');
+  assert.equal((await fdb.collection(`orgs/${g1.guestOrg}/cases`).listDocuments()).length, 0);
+  assert.equal((await getStorage().bucket().getFiles({ prefix: `orgs/${g1.guestOrg}/` }))[0].length, 0);
+  const g2 = await start();
+  assert.equal(g2.uid, g1.uid);
+  assert.notEqual(g2.guestOrg, g1.guestOrg);
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  await until(has('בלי חשבון נוצל'), 'מחיקה לא מחדשת את הניסיון');
+  console.log('  ✓ מחיקה מוחקת הכול, והתחלה מחדש לא מחדשת את המכסה');
+
+  // מסך המנהל: תעבורה בלבד
+  await rejects(call('adminTraffic', {}, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת רואה פעילות');
+  await rejects(call('adminUserTraffic', { uid: g1.uid }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת רואה פעילות של משתמש');
+  const limits = { drafts: null, edits: null, documents: null, monthlyUsd: null, blocked: false };
+  await rejects(call('adminSetUserLimits', { uid: lawyerUid, ...limits, drafts: 99 }, lawyerToken), 'PERMISSION_DENIED', 'משתמש לא קובע לעצמו מכסה');
+  await rejects(call('adminEndTrial', { uid: lawyerUid }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת מסיים ניסיון');
+  await upload(ANON, 'סודי-ביותר.txt', Buffer.from('תוכן סודי מאוד'));
+  await until(has('שמרתי'), 'מסמך שני');
+  const traffic = await call('adminTraffic', {}, adminToken);
+  const row = traffic.users.find((u) => u.uid === g1.uid);
+  assert.deepEqual([row.guest, row.email, row.used], [true, null, { drafts: 1, edits: 1, documents: 2 }]);
+  assert.ok(traffic.users.some((u) => u.uid === lawyerUid && u.email === 'lawyer@example.com' && u.total.drafts >= 1));
+  const mine = await call('adminUserTraffic', { uid: g1.uid }, adminToken);
+  assert.equal(mine.files.length, 1);
+  assert.ok(mine.files[0].type.includes('text/plain') && mine.files[0].size > 0);
+  assert.deepEqual([...new Set(mine.events.flatMap((e) => Object.keys(e)))].sort(), ['action', 'at']);
+  const seen = JSON.stringify([traffic, mine, await call('adminUserTraffic', { uid: lawyerUid }, adminToken)]);
+  for (const x of ['סודי', '.txt', 'התיק שלי', 'מדינת ישראל', 'כתב תביעה', String(ANON), g2.guestOrg]) assert.ok(!seen.includes(x), `דליפה למסך המנהל: ${x}`);
+  assert.ok(!(await call('adminListOrgs', {}, adminToken)).orgs.some((o) => o.id === g2.guestOrg));
+  console.log('  ✓ מסך המנהל מקבל מספרים ותאריכים, בלי שמות ותוכן');
+
+  // מכסה אישית נאכפת מיד, גם אצל אנונימי וגם אצל משתמש רשום באתר
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, blocked: true }, adminToken);
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  await until(has('הושהה'), 'השהיה');
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2 }, adminToken);
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  await until(has('להכין מסמך חדש?'), 'מכסה שהוגדלה');
+  await call('adminSetUserLimits', { uid: adminUid, ...limits, drafts: 0 }, adminToken);
+  await rejects(call('requestDraft', { orgId, caseId, instructions: 'ערר על החלטת שחרור, בדיקת מכסה' }, adminToken), 'RESOURCE_EXHAUSTED', 'מכסה אישית נאכפת גם באתר');
+  await call('adminSetUserLimits', { uid: adminUid, ...limits }, adminToken);
+
+  // מעבר לחשבון, עם המסמכים
+  const tokenFor = async (r) => new URL(r.url).searchParams.get('start');
+  await call('createChannelLink', {}, adminToken).then(tokenFor).then((t) => say(ANON, `/start ${t}`));
+  await until(has('מסמכים ששמרת בלי חשבון'), 'קישור לא מוחק מסמכים אנונימיים');
+  await press(ANON, 'join');
+  await until(has('כתובת המייל'), 'בקשת מייל');
+  await say(ANON, 'לא@');
+  await until(has('לא נראית כתובת'), 'מייל לא תקין');
+  await say(ANON, 'anon@example.com');
+  await until(has('שלחתי קוד'), 'קוד למייל');
+  const mailed = (await fdb.doc('emulatorMail/last').get()).data();
+  assert.equal(mailed.to, 'anon@example.com');
+  assert.equal((await idt('v1/accounts:signUp', { email: 'anon@example.com', password: 'password123456' })).status !== 200, true, 'בלי הקוד אין הרשמה');
+  const code = /\d{6}/.exec(mailed.text)[0];
+  await say(ANON, code === '000000' ? '111111' : '000000');
+  await until(has('הקוד לא נכון'), 'קוד שגוי');
+  await say(ANON, code);
+  const joinUrl = /https?:\/\/\S+/.exec((await until(has('פותחים את החשבון'), 'קישור הרשמה')).text)[0];
+  const joinToken = new URL(joinUrl).searchParams.get('token');
+  await rejects(call('acceptInvite', { token: joinToken }, adminToken), 'PERMISSION_DENIED', 'מייל אחר לא מקבל את המסמכים');
+  const anonUid = await signupWithMfa('anon@example.com');
+  const anonToken = await login('anon@example.com');
+  await rejects(call('adminGetOrg', { orgId: g2.guestOrg }, adminToken), 'NOT_FOUND', 'מנהל המערכת לא פותח מרחב אנונימי');
+  // נרשם ועוד לא קיבל את ההזמנה: נחשב בניסיון, ולא משתמש חופשי
+  assert.equal(await readDoc('globalLibrary/none', anonToken), 403, 'רשום בלי ארגון לא קורא את הספרייה הכללית');
+  await rejects(call('proposeGlobalExample', { kind: 'personal', exampleId: 'x' }, anonToken), 'FAILED_PRECONDITION', 'רשום בלי ארגון לא תורם לספרייה');
+  // מעבר נחסם כשהמשתמש מושהה, כשמסמך עוד בהכנה, או כשהתחילה מחיקה
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, blocked: true }, adminToken);
+  await rejects(call('acceptInvite', { token: joinToken }, anonToken), 'FAILED_PRECONDITION', 'השהיה לא נעקפת בפתיחת חשבון');
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 1 }, adminToken);
+  const [guestCase] = (await fdb.collection(`orgs/${g2.guestOrg}/cases`).get()).docs;
+  const busyDraft = guestCase.ref.collection('edits').doc('busy');
+  await busyDraft.set({ status: 'queued', createdAt: new Date(), createdBy: g1.uid });
+  await rejects(call('acceptInvite', { token: joinToken }, anonToken), 'FAILED_PRECONDITION', 'אין מעבר באמצע הכנת מסמך');
+  await busyDraft.delete();
+  await fdb.doc(`guestDeletions/${g2.guestOrg}`).set({ at: new Date() });
+  await rejects(call('acceptInvite', { token: joinToken }, anonToken), 'FAILED_PRECONDITION', 'אין מעבר אחרי שהתחילה מחיקה');
+  await fdb.doc(`guestDeletions/${g2.guestOrg}`).delete();
+  const claim = await call('acceptInvite', { token: joinToken }, anonToken);
+  assert.deepEqual([claim.orgId, claim.fromBot], [g2.guestOrg, true]);
+  await until(has('עברו לחשבון'), 'הודעה בצ׳אט על המעבר');
+  assert.equal((await guestLink.get()).exists, false);
+  const [moved] = (await fdb.collection(`orgs/${g2.guestOrg}/cases`).get()).docs;
+  assert.deepEqual((await moved.ref.collection('access').get()).docs.map((d) => [d.id, d.get('role')]), [[anonUid, 'owner']]);
+  assert.equal(await readDoc(moved.ref.path, anonToken), 200);
+  assert.equal(await readDoc(moved.ref.path, adminToken), 403, 'מנהל המערכת לא רואה את התיק');
+  await rejects(call('inviteMember', { orgId: g2.guestOrg, email: 'friend@example.com', role: 'editor' }, anonToken), 'FAILED_PRECONDITION', 'בניסיון לא מזמינים משתמשים');
+  await rejects(call('requestDraft', { orgId: g2.guestOrg, caseId: moved.id, instructions: 'ערר על החלטת שחרור, אחרי הניסיון' }, anonToken), 'RESOURCE_EXHAUSTED', 'הניסיון לא מתחדש בהרשמה');
+  assert.equal((await fdb.doc(`userLimits/${anonUid}`).get()).get('drafts'), 1, 'המכסה שנקבעה עוברת לחשבון');
+  const moveAudit = (await fdb.collection(`orgs/${g2.guestOrg}/audit`).get()).docs.map((d) => d.get('action'));
+  for (const a of ['member.invited', 'guest.claimed', 'case.shared', 'member.joined']) assert.ok(moveAudit.includes(a), a);
+  // קובץ מעבר למכסה לא מעובד, גם לא בעיבוד חוזר
+  const over = moved.ref.collection('documents').doc('over');
+  await over.set({ name: 'o.txt', storagePath: `${over.path}-o.txt`, contentType: 'text/plain', size: 3, status: 'uploaded', uploadedBy: anonUid });
+  for (let i = 0; i < 50 && (await over.get()).get('status') !== 'failed'; i++) await new Promise((x) => setTimeout(x, 300));
+  assert.equal((await over.get()).get('processingError'), 'user-quota');
+  await rejects(call('reprocessDocument', { orgId: g2.guestOrg, caseId: moved.id, docId: 'over' }, anonToken), 'RESOURCE_EXHAUSTED', 'עיבוד חוזר לא עוקף את מכסת הקבצים');
+  assert.equal(await readDoc('globalLibrary/none', anonToken), 403, 'בניסיון אין גישה לספרייה הכללית');
+  // אותו צ'אט לא פותח ניסיון נוסף
+  await say(ANON, '/start');
+  await until(has('כבר עברו לחשבון'), 'ניסיון אחד לכל שיחה');
+  await press(ANON, 'guestok');
+  await until(has('כבר עברו לחשבון'), 'גם לא בלחיצה על כפתור ישן');
+  assert.equal((await guestLink.get()).exists, false);
+  await call('adminSetUserLimits', { uid: anonUid, ...limits }, adminToken);
+  await call('adminEndTrial', { uid: anonUid }, adminToken);
+  assert.ok((await call('requestDraft', { orgId: g2.guestOrg, caseId: moved.id, instructions: 'ערר על החלטת שחרור, אחרי הניסיון' }, anonToken)).draftId);
+  console.log('  ✓ פתיחת חשבון מעבירה את המסמכים, ומנהל המערכת פותח שימוש רגיל');
+
+  // ניסיון כבוי: אין כניסה חדשה, ומי שלא השתמש 30 יום נמחק
+  const IDLE = 778;
+  const idleLink = fdb.doc(`channelLinks/telegram-${IDLE}`);
+  await press(IDLE, 'guestok');
+  await until(has('פתחתי לך תיק'), 'שיחה אנונימית נוספת');
+  await call('adminSetTrial', { ...trial, enabled: false }, adminToken);
+  await say(IDLE, 'צריך ערר');
+  await until(has('מושהה כרגע'), 'ניסיון כבוי');
+  const g3 = (await idleLink.get()).get('guestOrg');
+  const sweep = async () => {
+    await fdb.doc('platformSettings/guestSweep').delete();
+    await call('adminTraffic', {}, adminToken);
+  };
+  await sweep();
+  assert.equal((await idleLink.get()).exists, true, 'מי שפעיל לא נמחק');
+  await idleLink.update({ guestActiveAt: new Date(Date.now() - 31 * 86_400_000) });
+  // רשומת מחיקה ישנה לא מוחקת ארגון רשום
+  await fdb.doc(`guestDeletions/${g2.guestOrg}`).set({ at: new Date(Date.now() - 2 * 3600_000) });
+  await sweep();
+  assert.equal((await idleLink.get()).exists, false);
+  assert.equal((await fdb.doc(`orgs/${g3}`).get()).exists, false);
+  assert.equal((await fdb.doc(`orgs/${g2.guestOrg}`).get()).exists, true);
+  console.log('  ✓ כיבוי הניסיון נאכף, ומרחב שלא היה בשימוש 30 יום נמחק');
+
   await call('adminSetTelegram', { enabled: false }, adminToken);
   sent.length = 0;
   await say(DANA, 'היי');
