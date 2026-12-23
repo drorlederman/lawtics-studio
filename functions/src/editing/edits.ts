@@ -9,7 +9,7 @@ import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { planEdits } from './agent';
-import { applyEdits, readParagraphs } from './ooxml';
+import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { requireQuota } from '../lib/quota';
@@ -29,6 +29,8 @@ interface EditRequest {
   instructions: string;
   mode: 'track' | 'direct';
   withComments: boolean;
+  /** לבצע את הערות השוליים שבקובץ. לפי בקשה מפורשת בלבד: קובץ מהצד השני יכול להכיל הערות שלו */
+  applyComments?: boolean;
   author: string;
 }
 
@@ -65,6 +67,7 @@ export const requestEdit = onCall(
         instructions: z.string().trim().max(5000).default(''),
         mode: z.enum(['track', 'direct']).default('track'),
         withComments: z.boolean().default(true),
+        applyComments: z.boolean().default(false),
         author: z.string().trim().max(100).default(''),
       }),
       req.data,
@@ -90,6 +93,7 @@ export const requestEdit = onCall(
       instructions: input.instructions,
       mode: input.mode,
       withComments: input.withComments,
+      applyComments: input.applyComments,
       author,
       status: 'queued',
       createdAt: FieldValue.serverTimestamp(),
@@ -133,11 +137,16 @@ export const onEditRequested = onDocumentCreated(
       if (Number(meta.size ?? 0) > MAX_DOCX_BYTES) throw new Error('source-too-large');
       const [buf] = await file.download();
 
-      const paragraphs = await readParagraphs(buf);
+      const content = await readDocx(buf);
+      const userComments = req.applyComments ? content.comments : [];
+      // ביקשו לבצע הערות ואין כאלה: לא מריצים במקום זה הגהה כללית שלא ביקשו
+      if (req.applyComments && !req.instructions && !userComments.some((c) => !c.system)) throw new Error('no-comments');
       const plan = await planEdits(projectId(), {
         track,
         docTitle: src.name,
-        paragraphs,
+        paragraphs: content.paragraphs,
+        labels: content.labels,
+        userComments,
         instructions: req.instructions,
         withComments: req.withComments,
       });
@@ -145,7 +154,7 @@ export const onEditRequested = onDocumentCreated(
         buf,
         plan.edits,
         req.withComments ? plan.comments : [],
-        { mode: req.mode, author: req.author || 'Lawtics' },
+        { mode: req.mode, author: req.author || 'Lawtics', inserts: plan.inserts, resolveComments: plan.handledComments },
       );
       const outputPath = `${casePath}/generated/edits/${editId}.docx`;
       await bucket.file(outputPath).save(result.buffer, { contentType: DOCX, resumable: false });
@@ -154,18 +163,31 @@ export const onEditRequested = onDocumentCreated(
         return;
       }
       const failedSet = new Set(result.failed.map((f) => `${f.paragraph}\u0000${f.find}`));
+      const failedInserts = new Set<unknown>(result.failedInserts.map((f) => f.insert));
       await ref.update({
         status: 'ready',
         summary: plan.summary.slice(0, 2000),
-        changes: plan.edits.slice(0, 300).map((e) => ({
-          paragraph: e.paragraph,
-          find: e.find.slice(0, 1000),
-          replace: e.replace.slice(0, 1000),
-          reason: e.reason.slice(0, 500),
-          applied: !failedSet.has(`${e.paragraph}\u0000${e.find}`),
-        })),
-        applied: result.applied,
-        failedCount: result.failed.length,
+        changes: [
+          ...plan.edits.map((e) => ({
+            paragraph: e.paragraph,
+            find: e.find.slice(0, 1000),
+            replace: e.replace.slice(0, 1000),
+            reason: e.reason.slice(0, 500),
+            applied: !failedSet.has(`${e.paragraph}\u0000${e.find}`),
+          })),
+          ...plan.inserts.map((e) => ({
+            paragraph: e.after,
+            find: '',
+            replace: e.text.slice(0, 1000),
+            reason: e.reason.slice(0, 500),
+            applied: !failedInserts.has(e),
+          })),
+        ]
+          .sort((a, b) => a.paragraph - b.paragraph)
+          .slice(0, 300),
+        applied: result.applied + result.inserted,
+        failedCount: result.failed.length + result.failedInserts.length,
+        handledComments: plan.handledComments.length,
         comments: result.comments,
         outputPath,
         completedAt: FieldValue.serverTimestamp(),
@@ -182,7 +204,9 @@ export const onEditRequested = onDocumentCreated(
             ? 'too-large'
             : msg.includes('not a docx')
               ? 'not-docx'
-              : 'failed';
+              : msg.includes('no-comments')
+                ? 'no-comments'
+                : 'failed';
       await ref
         .update({ status: 'failed', processingError: /429|quota exceeded/i.test(msg) ? 'model-quota' : code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);

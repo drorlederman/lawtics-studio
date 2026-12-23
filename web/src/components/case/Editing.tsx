@@ -33,6 +33,7 @@ function NewEdit({ c, edits, initial, onDone }: { c: CaseDoc; edits: EditDoc[]; 
   const [instructions, setInstructions] = useState('');
   const [mode, setMode] = useState<'track' | 'direct'>('track');
   const [withComments, setWithComments] = useState(true);
+  const [applyComments, setApplyComments] = useState(false);
   const [author, setAuthor] = useState(user?.displayName ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -54,7 +55,7 @@ function NewEdit({ c, edits, initial, onDone }: { c: CaseDoc; edits: EditDoc[]; 
     setBusy(true);
     setError('');
     try {
-      await requestEdit({ orgId: c.orgId, caseId: c.id, source: src, instructions: instructions.trim(), mode, withComments, author: author.trim() });
+      await requestEdit({ orgId: c.orgId, caseId: c.id, source: src, instructions: instructions.trim(), mode, withComments, applyComments, author: author.trim() });
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -90,7 +91,7 @@ function NewEdit({ c, edits, initial, onDone }: { c: CaseDoc; edits: EditDoc[]; 
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
           maxLength={5000}
-          placeholder="למשל: לחדד את הטענה בסעיף 12, לאחד מונחים (המבקש/העורר), ולתקן שגיאות כתיב. בלי הנחיות: הגהה כללית."
+          placeholder="למשל: לחדד את הטענה בסעיף 12, לאחד מונחים (המבקש/העורר), להוסיף סעיף על חלופת מעצר, ולתקן שגיאות כתיב. בלי הנחיות: הגהה כללית."
         />
       </label>
       <fieldset className="field">
@@ -104,6 +105,10 @@ function NewEdit({ c, edits, initial, onDone }: { c: CaseDoc; edits: EditDoc[]; 
           <span>שינוי ישיר: הקובץ מתקבל נקי, בלי סימונים</span>
         </label>
       </fieldset>
+      <label className="check">
+        <input type="checkbox" checked={applyComments} onChange={(e) => setApplyComments(e.target.checked)} />
+        <span>לבצע את ההערות שכתבתי בשולי הקובץ ב-Word (כל ההערות הפתוחות שבקובץ, גם של אחרים)</span>
+      </label>
       <label className="check">
         <input type="checkbox" checked={withComments} onChange={(e) => setWithComments(e.target.checked)} />
         <span>להוסיף הערות בשוליים (שאלות, הסתייגויות והפניות לבדיקה)</span>
@@ -193,6 +198,7 @@ export function Editing({ c, initialSource }: { c: CaseDoc; initialSource?: stri
                   {e.status === 'ready' && (
                     <span>
                       {e.applied ?? 0} שינויים{e.comments ? ` · ${e.comments} הערות` : ''}
+                      {e.handledComments ? ` · ${e.handledComments} הערות שלך בוצעו` : ''}
                       {e.failedCount ? ` · ${e.failedCount} לא הוחלו` : ''}
                     </span>
                   )}
