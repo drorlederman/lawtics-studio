@@ -32,3 +32,4 @@ export { buildAnnexBooklet, onBookletDeleted } from './annex/booklet';
 export { onMailQueued } from './mail/send';
 export { telegramWebhook, onChannelMessage } from './channels/agent';
 export { channelStatus, createChannelLink, revokeChannelLink, adminSetTelegram } from './channels/links';
+export { adminTraffic, adminUserTraffic, adminSetUserLimits, adminEndTrial, adminSetTrial } from './admin/traffic';

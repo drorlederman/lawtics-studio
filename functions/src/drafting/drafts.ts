@@ -14,6 +14,7 @@ import { getOrgTemplate } from './template';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
+import { consumeUnit, isTrialOnly, refundUnit } from '../lib/quotas';
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
@@ -75,6 +76,7 @@ export async function createDraft(uid: string, input: z.infer<typeof draftInput>
   const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
   await requireQuota(uid, 'draft');
   await requireBudget(input.orgId, uid);
+  await consumeUnit(input.orgId, uid, 'drafts');
 
   const ref = db.collection(`${casePath}/drafts`).doc();
   const batch = db.batch();
@@ -123,6 +125,7 @@ async function readText(path: string): Promise<string> {
 /** טוען את הדוגמאות שהמשתמש בחר, רק ממקורות שמותר לו לקרוא */
 async function loadExamples(orgId: string, uid: string, refs: DraftRequest['examples']) {
   const out: DraftInput['examples'] = [];
+  if (await isTrialOnly(uid)) refs = refs.filter((r) => r.kind === 'personal' || r.kind === 'org');
   for (const r of refs) {
     if (r.kind === 'personal') {
       const s = await db.doc(`users/${uid}/examples/${r.id}`).get();
@@ -254,6 +257,7 @@ export const onDraftRequested = onDocumentCreated(
       await ref
         .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
+      await refundUnit(orgId, req.createdBy, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
     }
     await deliverResult('draft', { orgId, caseId }, draftId);
   },

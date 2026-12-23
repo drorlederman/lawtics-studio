@@ -113,3 +113,47 @@ export const adminSetProvider = call<{ provider: LlmProvider }, { ok: true; prov
 export const fmtUsd = (n: number) =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n > 0 && n < 1 ? 4 : 2 })}`;
 export const fmtNum = (n: number) => n.toLocaleString('he-IL');
+
+// ---------- פעילות ומכסות לכל משתמש (מספרים בלבד, בלי תוכן ובלי שמות קבצים) ----------
+
+export type Unit = 'drafts' | 'edits' | 'documents';
+export const UNIT_LABELS: Record<Unit, string> = { drafts: 'מסמכים שנוסחו', edits: 'סבבי תיקונים', documents: 'קבצים שהועלו' };
+export interface TrialSettings extends Record<Unit, number> {
+  enabled: boolean;
+  userUsd: number;
+  dailyUsd: number;
+}
+export interface UserLimits extends Record<Unit, number | null> {
+  monthlyUsd: number | null;
+  blocked: boolean;
+}
+export interface TrafficUser {
+  uid: string;
+  guest: boolean;
+  trial: boolean;
+  email: string | null;
+  channel: string | null;
+  joinedAt: number | null;
+  lastAt: number | null;
+  disabled: boolean;
+  messages: number;
+  total: Record<Unit, number>;
+  used: Record<Unit, number>;
+  costUsd: number;
+  ocrPages: number;
+  limits: UserLimits;
+}
+export interface TrafficDetail {
+  events: { action: string; at: number | null }[];
+  files: { type: string; size: number; pages: number | null; status: string; at: number | null }[];
+}
+
+export const adminTraffic = call<Record<string, never>, { month: string; trial: TrialSettings; users: TrafficUser[]; truncated: boolean; mailReady: boolean }>('adminTraffic');
+export const adminUserTraffic = call<{ uid: string }, TrafficDetail>('adminUserTraffic');
+export const adminSetUserLimits = call<UserLimits & { uid: string }, { ok: true }>('adminSetUserLimits');
+export const adminEndTrial = call<{ uid: string }, { ok: true }>('adminEndTrial');
+export const adminSetTrial = call<TrialSettings, { ok: true }>('adminSetTrial');
+
+export const userLabel = (u: Pick<TrafficUser, 'uid' | 'email' | 'guest'>) => (u.guest ? `אנונימי ${u.uid.slice(6, 12)}` : (u.email ?? u.uid));
+/** המכסה שחלה בפועל. null = בלי הגבלה */
+export const limitFor = (u: Pick<TrafficUser, 'trial' | 'limits'>, trial: TrialSettings, unit: Unit) => u.limits[unit] ?? (u.trial ? trial[unit] : null);

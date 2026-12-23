@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
 import { db, FieldValue } from '../lib/firebase';
 import { parse } from '../lib/guard';
+import { isGuest } from '../lib/quotas';
 import { DEFAULT_PRICING, clearPricingCache, getLimits, getPricing, monthKey } from '../lib/usage';
 import { clearProviderCache, getProvider, verifyAnthropicKey } from '../lib/claude';
 import { platformAudit, requirePlatformAdmin } from './platform';
@@ -25,6 +26,14 @@ function summary(s: Snap | undefined) {
   };
 }
 
+const sumOf = (all: ReturnType<typeof summary>[]) => ({
+  costUsd: all.reduce((n, x) => n + x.costUsd, 0),
+  calls: all.reduce((n, x) => n + x.calls, 0),
+  ocrPages: all.reduce((n, x) => n + x.ocrPages, 0),
+  byModel: {},
+  byFeature: {},
+});
+
 /** דוח שימוש ועלויות לחודש: סיכום, לפי ארגון, לפי משתמש, לפי יום, ותקרות */
 export const adminUsage = onCall(callOpts(), async (req) => {
   await requirePlatformAdmin(req);
@@ -38,23 +47,26 @@ export const adminUsage = onCall(callOpts(), async (req) => {
     root.collection('days').get(),
     getLimits(),
     getPricing(),
-    db.collection('orgs').select('name', 'monthlyBudgetUsd').get(),
+    db.collection('orgs').orderBy('createdAt').select('name', 'monthlyBudgetUsd').get(),
     getProvider(),
   ]);
 
   const orgInfo = new Map(orgDocs.docs.map((o) => [o.id, { name: String(o.get('name') ?? ''), budget: o.get('monthlyBudgetUsd') }]));
+  // מרחבים אנונימיים מוצגים כשורה אחת. אין להם createdAt, ולכן הם לא ברשימת הארגונים.
+  const unlisted = orgs.docs.filter((o) => o.id !== '_personal' && !orgInfo.has(o.id));
   const orgRows = [
     // גם ארגונים בלי שימוש החודש, כדי שאפשר יהיה להגדיר להם תקרה
     ...orgDocs.docs.map((o) => o.id),
-    ...orgs.docs.map((o) => o.id).filter((id) => !orgInfo.has(id)),
+    ...orgs.docs.map((o) => o.id).filter((id) => id === '_personal'),
+    ...(unlisted.length ? ['_guests'] : []),
   ].map((id) => {
-    const u = summary(orgs.docs.find((d) => d.id === id));
+    const u = id === '_guests' ? sumOf(unlisted.map(summary)) : summary(orgs.docs.find((d) => d.id === id));
     const own = orgInfo.get(id)?.budget;
     return {
       orgId: id,
-      name: id === '_personal' ? 'שימוש אישי (סגנון, ספרייה אישית)' : (orgInfo.get(id)?.name ?? id),
+      name: id === '_guests' ? 'משתמשים אנונימיים (בוט)' : id === '_personal' ? 'שימוש אישי (סגנון, ספרייה אישית)' : (orgInfo.get(id)?.name ?? id),
       monthlyBudgetUsd: typeof own === 'number' ? own : null,
-      effectiveBudgetUsd: typeof own === 'number' ? own : id === '_personal' ? null : limits.defaultOrgMonthlyUsd,
+      effectiveBudgetUsd: typeof own === 'number' ? own : id.startsWith('_') ? null : limits.defaultOrgMonthlyUsd,
       ...u,
     };
   });
@@ -73,8 +85,8 @@ export const adminUsage = onCall(callOpts(), async (req) => {
     orgs: orgRows.sort((a, b) => b.costUsd - a.costUsd),
     users: users.docs.map((u) => ({
       uid: u.id,
-      email: emails.get(u.id) ?? u.id,
-      orgId: u.get('lastOrgId') ?? null,
+      email: emails.get(u.id) ?? (isGuest(u.id) ? `אנונימי ${u.id.slice(6, 12)}` : u.id),
+      orgId: isGuest(u.id) ? null : (u.get('lastOrgId') ?? null),
       costUsd: Number(u.get('costUsd') ?? 0),
       calls: Number(u.get('calls') ?? 0),
       ocrPages: Number(u.get('ocrPages') ?? 0),

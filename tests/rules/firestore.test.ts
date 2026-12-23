@@ -435,8 +435,20 @@ describe('ספריות', () => {
   });
 
   it('ספרייה כללית: קריאה בלבד', async () => {
+    // מי שנרשם ועוד לא הצטרף לארגון לא קורא. חבר בארגון כלשהו ומנהל מערכת כן.
+    await assertFails(getDoc(doc(fs('newbie'), 'globalLibrary/g1/content/text')));
+    await assertFails(getDocs(collection(fs('newbie'), 'globalLibrary')));
+    await assertSucceeds(getDocs(collection(fs('newbie', { ...verified('newbie@example.com'), platformAdmin: true }), 'globalLibrary')));
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'users/stranger'), { orgIds: ['org2'] }));
     await assertSucceeds(getDoc(doc(fs('stranger'), 'globalLibrary/g1/content/text')));
     await assertFails(setDoc(doc(fs('admin'), 'globalLibrary/g1/content/text'), { text: 'x' }));
+    await assertSucceeds(getDocs(collection(fs('stranger'), 'globalLibrary')));
+    // מי שנרשם דרך הבוט ועדיין בניסיון לא קורא את הספרייה; אחרי סיום הניסיון כן
+    const stats = (trialOnly: boolean) => env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'userStats/stranger'), { trialOnly }));
+    await stats(true);
+    await assertFails(getDocs(collection(fs('stranger'), 'globalLibrary')));
+    await assertFails(getDoc(doc(fs('stranger'), 'globalLibrary/g1/content/text')));
+    await stats(false);
     await assertSucceeds(getDocs(collection(fs('stranger'), 'globalLibrary')));
     await assertFails(addDoc(collection(fs('admin'), 'globalLibrary'), { title: 'x' }));
   });
@@ -456,6 +468,24 @@ describe('לקוחות', () => {
   });
   it('עורך לא רואה ולא יוצר לקוחות', async () => {
     await assertFails(setDoc(doc(collection(fs('editor'), `orgs/${ORG}/clients`), 'c5'), client('editor')));
+  });
+});
+
+describe('מכסות ומרחבים אנונימיים', () => {
+  it('מכסות ומונים סגורים ללקוח, גם למשתמש עצמו ולמנהל מערכת', async () => {
+    const padmin = fs('padmin', { ...verified('padmin@example.com'), platformAdmin: true } as never);
+    for (const [db, uid] of [[fs('editor'), 'editor'], [padmin, 'editor']] as const) {
+      for (const path of [`userLimits/${uid}`, `userStats/${uid}`, 'platformSettings/trial', 'guestDeletions/x']) {
+        await assertFails(getDoc(doc(db, path)));
+        await assertFails(setDoc(doc(db, path), { drafts: 999 }));
+      }
+    }
+  });
+
+  it('מנהל ארגון בניסיון לא מסיר מעצמו את המגבלה, אבל כן משנה שם', async () => {
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { plan: 'full' }));
+    await assertFails(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { plan: deleteField(), kind: 'x' }));
+    await assertSucceeds(updateDoc(doc(fs('admin'), `orgs/${ORG}`), { name: 'שם חדש' }));
   });
 });
 

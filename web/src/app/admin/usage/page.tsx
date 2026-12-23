@@ -438,7 +438,7 @@ function Usage() {
                   {r.orgs.map((o) => (
                     <tr key={o.orgId}>
                       <td>
-                        {o.orgId === '_personal' ? (
+                        {o.orgId.startsWith('_') ? (
                           <span>{o.name}</span>
                         ) : (
                           <Link href={`/admin/orgs/view?id=${encodeURIComponent(o.orgId)}`}>{o.name}</Link>
@@ -449,7 +449,7 @@ function Usage() {
                         <Meter used={o.costUsd} limit={o.effectiveBudgetUsd} />
                       </td>
                       <td data-label="תקרה">
-                        {o.orgId === '_personal' ? (
+                        {o.orgId.startsWith('_') ? (
                           <span className="muted small">לפי תקרת המשתמש</span>
                         ) : (
                           <OrgBudget key={`${o.orgId}-${o.monthlyBudgetUsd}`} orgId={o.orgId} value={o.monthlyBudgetUsd} onSaved={reload} />

@@ -12,6 +12,7 @@ import { claim, extract, PROCESS_OPTS } from '../documents/pipeline';
 import { trackModelUsage } from '../lib/usage';
 import { checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { consumeQuota, requireQuota } from '../lib/quota';
+import { consumeTrialUnit } from '../lib/quotas';
 
 /**
  * פרופיל סגנון אישי: המשתמש מעלה מסמכים שכתב, השרת מחלץ מהם טקסט,
@@ -56,7 +57,7 @@ export const onStyleSampleCreated = onDocumentCreated(
     const { uid, sampleId } = e.params;
     const ref = db.doc(`users/${uid}/styleSamples/${sampleId}`);
     setUsageContext({ uid, feature: 'style' });
-    if (!(await consumeQuota(uid, 'styleSample')) || (await checkBudget(undefined, uid).then(() => false, () => true))) {
+    if (!(await consumeQuota(uid, 'styleSample')) || (await checkBudget(undefined, uid).then(() => consumeTrialUnit(undefined, uid, 'documents')).then(() => false, () => true))) {
       await ref.update({ status: 'failed', processingError: 'quota' }).catch(() => undefined);
       return;
     }

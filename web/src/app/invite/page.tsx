@@ -11,7 +11,7 @@ import { call, firebase } from '@/lib/firebase';
 import { clearInviteToken, getInviteToken, saveInviteToken } from '@/lib/invite';
 import { errorMessage } from '@/lib/types';
 
-const acceptInvite = call<{ token: string }, { orgId: string; orgName: string }>('acceptInvite');
+const acceptInvite = call<{ token: string }, { orgId: string; orgName: string; fromBot?: boolean }>('acceptInvite');
 
 function InviteFlow() {
   const params = useSearchParams();
@@ -23,6 +23,7 @@ function InviteFlow() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [joined, setJoined] = useState<string | null>(null);
+  const [fromBot, setFromBot] = useState(false);
   const accepting = useRef(false);
 
   // שומרים את הטוקן לאורך שלבי ההרשמה (אימות מייל, הגדרת MFA)
@@ -49,6 +50,7 @@ function InviteFlow() {
         clearInviteToken();
         await refreshMemberships();
         setCurrentOrg(r.orgId);
+        setFromBot(r.fromBot === true);
         setJoined(r.orgName);
       })
       .catch((e) => {
@@ -88,6 +90,17 @@ function InviteFlow() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (joined && fromBot) {
+    return (
+      <AuthCard title="ברוכים הבאים" subtitle="המסמכים שלך מהצ'אט נמצאים עכשיו בחשבון">
+        <Link className="btn" href="/cases">
+          לתיקים שלי
+        </Link>
+        <Link href="/messaging">להמשיך לעבוד גם בטלגרם: חיבור החשבון</Link>
+      </AuthCard>
+    );
   }
 
   if (joined) {

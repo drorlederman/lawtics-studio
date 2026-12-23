@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { db, FieldValue } from './firebase';
+import { getTrial, getUserLimits, isGuest, isTrialOnly } from './quotas';
 
 /**
  * מעקב שימוש ועלות במודלים וב-OCR, ומכסות תקציב חודשיות.
@@ -120,6 +121,21 @@ export function monthKey(d = new Date()): string {
 /** מפתח בטוח לשדה במפה (בלי נקודות ולוכסנים) */
 const safeKey = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
 
+const trialCache = new Map<string, { at: number; value: boolean }>();
+
+/** האם השימוש הוא בתקופת ניסיון (אנונימי או חשבון שעוד לא סיים אותה). נשמר לדקה. */
+async function inTrial(orgId: string | undefined, uid: string | undefined): Promise<boolean> {
+  if (uid && isGuest(uid)) return true;
+  if (!orgId && !uid) return false;
+  const path = orgId ? `orgs/${orgId}` : `users/${uid}`;
+  const hit = trialCache.get(path);
+  if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  const value = orgId ? (await db.doc(path).get()).get('plan') === 'trial' : await isTrialOnly(uid!);
+  if (trialCache.size > 1000) trialCache.clear();
+  trialCache.set(path, { at: Date.now(), value });
+  return value;
+}
+
 async function write(delta: { cost: number; calls: number; ocrPages: number; model?: string; tokens?: TokenUsage }) {
   const ctx = storage.getStore();
   if (!ctx) logger.warn('usage recorded without context');
@@ -147,11 +163,16 @@ async function write(delta: { cost: number; calls: number; ocrPages: number; mod
     };
   }
   const root = db.doc(`usage/${month}`);
+  const trial = await inTrial(ctx?.orgId, ctx?.uid);
   const batch = db.batch();
   batch.set(root, { month, ...data }, { merge: true });
   batch.set(root.collection('orgs').doc(ctx?.orgId ?? '_personal'), data, { merge: true });
   if (ctx?.uid) batch.set(root.collection('users').doc(ctx.uid), { ...data, ...(ctx.orgId ? { lastOrgId: ctx.orgId } : {}) }, { merge: true });
-  batch.set(root.collection('days').doc(now.toISOString().slice(8, 10)), data, { merge: true });
+  batch.set(
+    root.collection('days').doc(now.toISOString().slice(8, 10)),
+    { ...data, ...(trial ? { trialUsd: inc(delta.cost) } : {}) },
+    { merge: true },
+  );
   await batch.commit();
 }
 
@@ -196,7 +217,7 @@ export async function getLimits(): Promise<Limits> {
 }
 
 export class BudgetError extends Error {
-  constructor(public scope: 'global' | 'org' | 'user') {
+  constructor(public scope: 'global' | 'org' | 'user' | 'trial' | 'blocked') {
     super(`budget-exceeded:${scope}`);
   }
 }
@@ -204,6 +225,8 @@ export class BudgetError extends Error {
 export const BUDGET_MESSAGES: Record<BudgetError['scope'], string> = {
   global: 'הגעתם לתקרת העלות החודשית של המערכת. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
   org: 'הארגון הגיע לתקרת העלות החודשית שלו. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
+  trial: 'תקציב הניסיון החינמי נוצל. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
+  blocked: 'השימוש שלך הושהה. אפשר לפנות ל-info@lawtics.co.il',
   user: 'הגעת לתקרת העלות החודשית למשתמש. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
 };
 
@@ -215,19 +238,36 @@ export const BUDGET_MESSAGES: Record<BudgetError['scope'], string> = {
 export async function checkBudget(orgId: string | undefined, uid: string | undefined): Promise<void> {
   const month = monthKey();
   const root = db.doc(`usage/${month}`);
-  const [limits, total, org, orgUsage, user] = await Promise.all([
+  const day = new Date().toISOString().slice(8, 10);
+  const [limits, total, org, orgUsage, user, trial, own, stats, today] = await Promise.all([
     getLimits(),
     root.get(),
     orgId ? db.doc(`orgs/${orgId}`).get() : Promise.resolve(null),
     root.collection('orgs').doc(orgId ?? '_personal').get(),
     uid ? root.collection('users').doc(uid).get() : Promise.resolve(null),
+    getTrial(),
+    uid ? getUserLimits(uid) : Promise.resolve(null),
+    uid ? db.doc(`userStats/${uid}`).get() : Promise.resolve(null),
+    uid ? root.collection('days').doc(day).get() : Promise.resolve(null),
   ]);
   const spent = (s: FirebaseFirestore.DocumentSnapshot | null) => Number(s?.get('costUsd') ?? 0);
   if (limits.globalMonthlyUsd && spent(total) >= limits.globalMonthlyUsd) throw new BudgetError('global');
   const orgOwn = org?.get('monthlyBudgetUsd');
   const orgLimit = typeof orgOwn === 'number' && orgOwn > 0 ? orgOwn : limits.defaultOrgMonthlyUsd;
   if (orgId && orgLimit && spent(orgUsage) >= orgLimit) throw new BudgetError('org');
-  if (uid && limits.defaultUserMonthlyUsd && spent(user) >= limits.defaultUserMonthlyUsd) throw new BudgetError('user');
+  if (!uid) return;
+  if (own?.blocked) throw new BudgetError('blocked');
+  // בניסיון יש תקרה תמיד, גם לשימוש שלא שייך לארגון (סגנון וספרייה אישית). מכסה אישית גוברת.
+  const onTrial = orgId ? org?.get('plan') === 'trial' : await isTrialOnly(uid);
+  if (onTrial && Number(today?.get('trialUsd') ?? 0) >= trial.dailyUsd) throw new BudgetError('trial');
+  // עלות החודש מהצ'אט האנונימי שממנו החשבון נפתח
+  const carried = stats?.get('carried.month') === month ? Number(stats?.get('carried.usd') ?? 0) : 0;
+  const mine = spent(user) + carried;
+  if (own && own.monthlyUsd !== null) {
+    if (mine >= own.monthlyUsd) throw new BudgetError(onTrial ? 'trial' : 'user');
+  } else if (onTrial) {
+    if (mine >= trial.userUsd) throw new BudgetError('trial');
+  } else if (limits.defaultUserMonthlyUsd && spent(user) >= limits.defaultUserMonthlyUsd) throw new BudgetError('user');
 }
 
 /** לקריאות מהלקוח: אותה בדיקה, עם שגיאה שהממשק מציג */

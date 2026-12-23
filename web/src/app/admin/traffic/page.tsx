@@ -1,0 +1,425 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { AppShell } from '@/components/AppShell';
+import { AUDIT_LABELS } from '@/lib/audit';
+import { useAuth } from '@/lib/auth';
+import {
+  UNIT_LABELS,
+  adminEndTrial,
+  adminSetTrial,
+  adminSetUserLimits,
+  adminTraffic,
+  adminUserTraffic,
+  fmtDate,
+  fmtNum,
+  fmtUsd,
+  limitFor,
+  userLabel,
+  type TrafficDetail,
+  type TrafficUser,
+  type TrialSettings,
+  type Unit,
+} from '@/lib/platform';
+import { errorMessage } from '@/lib/types';
+
+const UNITS: Unit[] = ['drafts', 'edits', 'documents'];
+const FILTERS = { all: 'כולם', guest: 'אנונימיים', member: 'רשומים', full: 'ניצלו מכסה' } as const;
+type Filter = keyof typeof FILTERS;
+
+const fmtTime = (ms: number | null) => (ms ? new Date(ms).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+const TYPES: [string, string][] = [
+  ['pdf', 'PDF'],
+  ['word', 'Word'],
+  ['image/', 'תמונה'],
+  ['text/', 'טקסט'],
+];
+const typeLabel = (t: string) => TYPES.find(([k]) => t.includes(k))?.[1] ?? 'אחר';
+const STATUS: Record<string, string> = { ready: 'נקרא', failed: 'נכשל' };
+
+/** שדה ריק = ברירת המחדל. אפס הוא ערך תקין: חסימה של הפעולה. */
+const toLimit = (s: string) => (s.trim() === '' ? null : Number(s));
+
+/** שמירה עם הודעת הצלחה או שגיאה */
+function useSave() {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  async function save(fn: () => Promise<unknown>, done: string) {
+    setBusy(true);
+    setMsg('');
+    setError('');
+    try {
+      await fn();
+      setMsg(done);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const status = (
+    <>
+      {msg && <p className="success" role="status">{msg}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
+  return { busy, save, status };
+}
+
+function TrialForm({ trial, onSaved }: { trial: TrialSettings; onSaved: () => void }) {
+  const { busy, save, status } = useSave();
+  const [enabled, setEnabled] = useState(trial.enabled);
+  const keys = [...UNITS, 'userUsd', 'dailyUsd'] as const;
+  const [v, setV] = useState(() => Object.fromEntries(keys.map((k) => [k, String(trial[k])])) as Record<(typeof keys)[number], string>);
+  const labels = { ...UNIT_LABELS, userUsd: 'עלות חודשית למשתמש ($)', dailyUsd: 'עלות יומית לכל המשתמשים בניסיון ($)' };
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    const n = Object.fromEntries(keys.map((k) => [k, Number(v[k])])) as Omit<TrialSettings, 'enabled'>;
+    void save(() => adminSetTrial({ enabled, ...n }).then(onSaved), 'ההגדרות נשמרו ונכנסו לתוקף.');
+  }
+
+  return (
+    <section className="card" aria-labelledby="trial-h">
+      <h2 id="trial-h">ניסיון חינמי</h2>
+      <p className="muted small" style={{ margin: 0 }}>
+        חל על מי שמשתמש בבוט בלי חשבון, ועל מי שפתח חשבון דרך הבוט עד שמסיימים לו את הניסיון. המכסות הן לכל תקופת הניסיון.
+      </p>
+      <form className="stack" onSubmit={onSubmit}>
+        <label className="check">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <span>אפשר להשתמש בבוט בלי חשבון</span>
+        </label>
+        <div className="row">
+          {keys.map((k) => (
+            <label className="field" key={k}>
+              <span>{labels[k]}</span>
+              <input type="number" min="0" step={k.endsWith('Usd') ? '0.5' : '1'} required dir="ltr" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+            </label>
+          ))}
+          <button className="btn" disabled={busy}>
+            שמירה
+          </button>
+        </div>
+      </form>
+      {status}
+    </section>
+  );
+}
+
+function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: TrialSettings; self: boolean; onSaved: () => void }) {
+  const { busy, save, status } = useSave();
+  const str = (n: number | null) => n?.toString() ?? '';
+  const [v, setV] = useState({
+    drafts: str(user.limits.drafts),
+    edits: str(user.limits.edits),
+    documents: str(user.limits.documents),
+    monthlyUsd: str(user.limits.monthlyUsd),
+  });
+  const [blocked, setBlocked] = useState(user.limits.blocked);
+  const fallback = (k: Unit | 'monthlyUsd') => (user.trial ? String(k === 'monthlyUsd' ? trial.userUsd : trial[k]) : 'ברירת מחדל');
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void save(
+      () =>
+        adminSetUserLimits({
+          uid: user.uid,
+          drafts: toLimit(v.drafts),
+          edits: toLimit(v.edits),
+          documents: toLimit(v.documents),
+          monthlyUsd: toLimit(v.monthlyUsd),
+          blocked,
+        }).then(onSaved),
+      'המכסה נשמרה ונכנסה לתוקף.',
+    );
+  }
+
+  return (
+    <>
+      <h3 className="sub-h">המכסה של המשתמש</h3>
+      <p className="muted small" style={{ margin: 0 }}>
+        {user.trial ? 'סך הכול לתקופת הניסיון, כולל מה שכבר נוצל.' : 'לכל חודש קלנדרי.'} שדה ריק = ברירת המחדל. 0 = חסום.
+      </p>
+      <form className="stack" onSubmit={onSubmit}>
+        <div className="row">
+          {([...UNITS, 'monthlyUsd'] as const).map((k) => (
+            <label className="field" key={k}>
+              <span>{k === 'monthlyUsd' ? 'עלות חודשית ($)' : UNIT_LABELS[k]}</span>
+              <input
+                type="number"
+                min="0"
+                step={k === 'monthlyUsd' ? '0.5' : '1'}
+                dir="ltr"
+                placeholder={fallback(k)}
+                value={v[k]}
+                onChange={(e) => setV({ ...v, [k]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={blocked} disabled={self} onChange={(e) => setBlocked(e.target.checked)} />
+          <span>השהיית השימוש (המשתמש לא יוכל לנסח, לתקן או להעלות)</span>
+        </label>
+        <div className="row">
+          <button className="btn" disabled={busy}>
+            שמירת המכסה
+          </button>
+          {user.trial && !user.guest && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm('לסיים את הניסיון? מכסת הניסיון תוסר, והמשתמש יעבור לשימוש רגיל.')) {
+                  void save(() => adminEndTrial({ uid: user.uid }).then(onSaved), 'הניסיון הסתיים.');
+                }
+              }}
+            >
+              סיום הניסיון ומעבר לשימוש רגיל
+            </button>
+          )}
+        </div>
+      </form>
+      {status}
+    </>
+  );
+}
+
+function Details({ user, trial, self, onSaved, onClose }: { user: TrafficUser; trial: TrialSettings; self: boolean; onSaved: () => void; onClose: () => void }) {
+  const [d, setD] = useState<TrafficDetail>();
+  const [error, setError] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    heading.current?.focus();
+    adminUserTraffic({ uid: user.uid })
+      .then((r) => alive && setD(r))
+      .catch((e) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [user.uid]);
+
+  return (
+    <section className="card" aria-labelledby="detail-h">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2 id="detail-h" ref={heading} tabIndex={-1}>
+          {userLabel(user)}
+        </h2>
+        <button className="btn btn-secondary" onClick={onClose}>
+          סגירה
+        </button>
+      </div>
+      <dl className="kv">
+        {user.joinedAt && (
+          <>
+            <dt>נרשם</dt>
+            <dd>{fmtDate(user.joinedAt)}</dd>
+          </>
+        )}
+        <dt>שימוש אחרון</dt>
+        <dd>{fmtTime(user.lastAt)}</dd>
+        {UNITS.map((k) => (
+          <div key={k} style={{ display: 'contents' }}>
+            <dt>{UNIT_LABELS[k]}</dt>
+            <dd>{fmtNum(user.total[k])} בסך הכול</dd>
+          </div>
+        ))}
+        <dt>הודעות בבוט</dt>
+        <dd>{fmtNum(user.messages)}</dd>
+        <dt>החודש</dt>
+        <dd>
+          {fmtUsd(user.costUsd)}, {fmtNum(user.ocrPages)} עמודי סריקה
+        </dd>
+      </dl>
+
+      <LimitsForm user={user} trial={trial} self={self} onSaved={onSaved} />
+
+      {error && <p className="error" role="alert">{error}</p>}
+      {!d && !error && <p className="muted">טוען פעילות…</p>}
+      {d && (
+        <div className="grid-2">
+          <div>
+            <h3 className="sub-h">קבצים שהעלה</h3>
+            {d.files.length === 0 ? (
+              <p className="muted small">אין קבצים.</p>
+            ) : (
+              <ul className="plain-list">
+                {d.files.map((f, i) => (
+                  <li key={i}>
+                    <bdi>{typeLabel(f.type)}</bdi> · <bdi>{fmtSize(f.size)}</bdi>
+                    {f.pages ? <> · <bdi>{f.pages} עמ&apos;</bdi></> : ''}
+                    {STATUS[f.status] ? ` · ${STATUS[f.status]}` : ''} <span className="muted small">{fmtTime(f.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <h3 className="sub-h">פעולות אחרונות</h3>
+            {d.events.length === 0 ? (
+              <p className="muted small">אין פעולות.</p>
+            ) : (
+              <ul className="plain-list">
+                {d.events.map((e, i) => (
+                  <li key={i}>
+                    {AUDIT_LABELS[e.action] ?? 'פעולה אחרת'} <span className="muted small">{fmtTime(e.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Traffic() {
+  const { platformAdmin, user: me } = useAuth();
+  const [r, setR] = useState<Awaited<ReturnType<typeof adminTraffic>>>();
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState<string>();
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    if (!platformAdmin) return;
+    let alive = true;
+    adminTraffic({})
+      .then((x) => alive && setR(x))
+      .catch((e) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [platformAdmin, version]);
+
+  const rows = useMemo(() => {
+    if (!r) return [];
+    const full = (u: TrafficUser) =>
+      UNITS.some((k) => {
+        const l = limitFor(u, r.trial, k);
+        return l !== null && u.used[k] >= l;
+      });
+    const q = text.trim().toLowerCase();
+    return r.users.filter(
+      (u) =>
+        (filter === 'all' || (filter === 'guest' ? u.guest : filter === 'member' ? !u.guest : full(u))) &&
+        (!q || userLabel(u).toLowerCase().includes(q)),
+    );
+  }, [r, filter, text]);
+
+  if (!platformAdmin) return <p className="error">העמוד זמין למנהלי מערכת בלבד.</p>;
+  const selected = r?.users.find((u) => u.uid === open);
+
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>פעילות ומכסות</h1>
+          <p className="muted">כמה כל משתמש עושה, באתר ובבוט, וכמה מותר לו. מוצגים נתוני שימוש בלבד, בלי תוכן ובלי שמות קבצים או תיקים.</p>
+        </div>
+      </header>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!r && !error && <p className="muted">טוען…</p>}
+      {r && (
+        <>
+          {!r.mailReady && (
+            <p className="error" role="alert">
+              שליחת המיילים לא מוגדרת (הסוד SMTP_URL), ולכן מי שמשתמש בבוט בלי חשבון לא יכול לפתוח חשבון.
+            </p>
+          )}
+          <TrialForm trial={r.trial} onSaved={reload} />
+          {selected && (
+            <Details key={selected.uid} user={selected} trial={r.trial} self={selected.uid === me?.uid} onSaved={reload} onClose={() => setOpen(undefined)} />
+          )}
+          <section className="card" aria-labelledby="users-h">
+            <h2 id="users-h">משתמשים ({fmtNum(rows.length)})</h2>
+            <div className="row">
+              <label className="field">
+                <span>הצגה</span>
+                <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+                  {Object.entries(FILTERS).map(([k, l]) => (
+                    <option key={k} value={k}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ flex: 1, minWidth: 200 }}>
+                <span>חיפוש לפי מייל או מזהה</span>
+                <input value={text} onChange={(e) => setText(e.target.value)} />
+              </label>
+            </div>
+            {rows.length === 0 ? (
+              <p className="muted">אין משתמשים להצגה.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="stack-table">
+                  <thead>
+                    <tr>
+                      <th>משתמש</th>
+                      <th>שימוש אחרון</th>
+                      {UNITS.map((k) => (
+                        <th key={k}>{UNIT_LABELS[k]}</th>
+                      ))}
+                      <th>עלות החודש</th>
+                      <th>
+                        <span className="sr-only">פעולות</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((u) => (
+                      <tr key={u.uid}>
+                        <td>
+                          <span style={{ overflowWrap: 'anywhere' }}>{userLabel(u)}</span>{' '}
+                          {u.trial && !u.guest && <span className="badge">ניסיון</span>}
+                          {(u.limits.blocked || u.disabled) && <span className="badge badge-danger">מושהה</span>}
+                        </td>
+                        <td data-label="שימוש אחרון">{fmtTime(u.lastAt)}</td>
+                        {UNITS.map((k) => {
+                          const l = limitFor(u, r.trial, k);
+                          return (
+                            <td key={k} data-label={UNIT_LABELS[k]}>
+                              {l === null ? fmtNum(u.used[k]) : `${fmtNum(u.used[k])} מתוך ${fmtNum(l)}`}
+                            </td>
+                          );
+                        })}
+                        <td data-label="עלות החודש">{fmtUsd(u.costUsd)}</td>
+                        <td>
+                          <button className="btn btn-secondary" onClick={() => setOpen(u.uid)} aria-label={`פירוט ומכסה: ${userLabel(u)}`}>
+                            פירוט ומכסה
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="muted small" style={{ margin: 0 }}>
+              למשתמשים בניסיון המספרים הם לכל התקופה, ולשאר הם לחודש הנוכחי. הספירה התחילה עם השקת המסך הזה.
+              {r.truncated && ' מוצגים 1,000 המשתמשים הראשונים.'}
+            </p>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+export default function TrafficPage() {
+  return (
+    <AppShell>
+      <Traffic />
+    </AppShell>
+  );
+}

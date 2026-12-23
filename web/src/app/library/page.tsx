@@ -379,7 +379,9 @@ function GlobalLibrary() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    listGlobal().then(setItems).catch((e) => setError(errorMessage(e)));
+    listGlobal()
+      .then(setItems)
+      .catch((e) => setError((e as { code?: string }).code === 'permission-denied' ? 'הספרייה הכללית נפתחת אחרי תקופת הניסיון.' : errorMessage(e)));
   }, []);
   useEffect(() => {
     if (!user) return;
