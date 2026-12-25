@@ -47,6 +47,7 @@ export interface Membership {
   orgName: string;
   role: OrgRole;
   tracks: Track[];
+  plan: string | null;
 }
 
 export interface Member {

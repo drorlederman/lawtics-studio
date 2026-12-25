@@ -380,7 +380,7 @@ console.log('טלגרם');
   assert.equal((await call('adminSetTelegram', { enabled: true }, adminToken)).botUsername, 'lawtics_test_bot');
   assert.equal(sent.find((m) => m.method === 'setWebhook').data.secret_token, secret);
 
-  const trial = { enabled: true, drafts: 1, edits: 1, documents: 2, userUsd: 3, dailyUsd: 10 };
+  const trial = { enabled: true, drafts: 1, edits: 1, documents: 2, userUsd: 3, paidUserUsd: 30, dailyUsd: 10 };
   await rejects(call('adminSetTrial', trial, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת קובע את הניסיון החינמי');
   await call('adminSetTrial', { ...trial, enabled: false }, adminToken);
 
@@ -549,7 +549,7 @@ console.log('טלגרם');
 
   // ---------- שימוש בלי חשבון ----------
   await call('adminSetTrial', trial, adminToken);
-  const ANON = 777;
+  const ANON = 7700112233;
   const guestLink = fdb.doc(`channelLinks/telegram-${ANON}`);
   const guestButton = async () => (await until((m) => m.buttons?.[0]?.callback_data === 'guestok', 'תנאים בלי חשבון')).text;
   const start = async () => {
@@ -702,6 +702,84 @@ console.log('טלגרם');
   await until(has('כבר עברו לחשבון'), 'גם לא בלחיצה על כפתור ישן');
   assert.equal((await guestLink.get()).exists, false);
   await call('adminSetUserLimits', { uid: anonUid, ...limits }, adminToken);
+  // ---------- תשלום ----------
+  const pay = async (event, secret = 'emulator') =>
+    (await fetch(`${FN}/paymentWebhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-emulator-secret': secret }, body: JSON.stringify(event) })).status;
+  const planOf = (name, priceIls, drafts) => ({ name, priceIls, drafts, edits: 1, documents: 0 });
+  await rejects(call('adminSetPlans', { pack: planOf('חבילה', 1, 99), monthly: planOf('מנוי', 1, 99) }, anonToken), 'PERMISSION_DENIED', 'רק מנהל מערכת קובע מחירים');
+  await rejects(call('startCheckout', { planId: 'pack' }, anonToken), 'FAILED_PRECONDITION', 'תוכנית בלי מחיר לא נמכרת');
+  await call('adminSetPlans', { pack: planOf('חבילה', 49.9, 1), monthly: planOf('מנוי', 99, 2) }, adminToken);
+  await rejects(call('startCheckout', { planId: 'pack' }, lawyerToken), 'FAILED_PRECONDITION', 'חבר במשרד רגיל לא משלם');
+  const left = async () => (await call('billingStatus', {}, anonToken)).left.drafts;
+  const buy = async (planId) => (await call('startCheckout', { planId }, anonToken)).url.split('/').pop();
+  assert.equal(await left(), 0);
+  const p1 = await buy('pack');
+  assert.equal(await left(), 0, 'פתיחת תשלום לא מוסיפה יתרה');
+  assert.equal(await pay({ kind: 'paid', paymentId: p1, chargeId: 'c1', amountIls: 49.9 }, 'wrong'), 403);
+  assert.equal(await left(), 0, 'הודעה מזויפת לא מוסיפה יתרה');
+  const paid = { kind: 'paid', paymentId: p1, chargeId: 'c1', amountIls: 49.9 };
+  await Promise.all([pay(paid), pay(paid)]);
+  await pay(paid);
+  assert.equal(await left(), 1, 'הודעה כפולה נספרת פעם אחת');
+  await pay({ kind: 'paid', paymentId: await buy('pack'), chargeId: 'c2', amountIls: 1 });
+  assert.equal(await left(), 1, 'סכום שונה לא מוסיף יתרה');
+  // החזר שמגיע לפני הודעת החיוב, ותשלום שני באותו דף
+  const early = await buy('pack');
+  assert.equal(await pay({ kind: 'refunded', chargeId: 'c0' }), 200);
+  await pay({ kind: 'paid', paymentId: early, chargeId: 'c0', amountIls: 49.9 });
+  assert.equal(await left(), 1, 'החזר מוקדם לא משאיר יתרה');
+  assert.equal(await pay({ kind: 'paid', paymentId: 'nope', chargeId: 'c9', amountIls: 49.9 }), 500, 'חיוב לא מוכר נשלח שוב');
+  assert.ok((await call('requestDraft', { orgId: g2.guestOrg, caseId: moved.id, instructions: 'ערר על החלטת שחרור, אחרי תשלום' }, anonToken)).draftId);
+  assert.equal(await left(), 0);
+  console.log('  ✓ חבילה: יתרה רק אחרי הודעה מאומתת בסכום הנכון, ופעם אחת');
+  const [tab1, tab2] = [await buy('monthly'), await buy('monthly')];
+  assert.equal(await pay({ kind: 'paid', paymentId: tab1, chargeId: 'c3', amountIls: 99 }), 500, 'מנוי בלי מזהה לא נרשם כחבילה');
+  await pay({ kind: 'paid', paymentId: tab1, chargeId: 'c3', amountIls: 99, subscriptionRef: 's1' });
+  assert.equal(await left(), 2);
+  await rejects(call('startCheckout', { planId: 'monthly' }, anonToken), 'FAILED_PRECONDITION', 'אין שני מנויים במקביל');
+  await rejects(call('adminEndTrial', { uid: anonUid }, adminToken), 'FAILED_PRECONDITION', 'לא מסיימים ניסיון כשיש מנוי שמחייב');
+  const renewed = { kind: 'renewed', subscriptionRef: 's1', chargeId: 'c4', amountIls: 99 };
+  await pay(renewed);
+  await pay(renewed);
+  assert.equal(await left(), 4, 'חידוש נספר פעם אחת');
+  await pay({ kind: 'refunded', chargeId: 'c4' });
+  await pay({ kind: 'refunded', chargeId: 'c4' });
+  assert.equal(await left(), 2, 'החזר מוריד את מה שנקנה, פעם אחת');
+  await pay({ kind: 'renewalFailed', subscriptionRef: 's1' });
+  assert.equal((await call('billingStatus', {}, anonToken)).subscription.status, 'failed');
+  // שתי לשוניות: גם המנוי השני, וגם מנוי שחויב בסכום שגוי, ניתנים לביטול ומופיעים לבדיקה
+  await pay({ kind: 'paid', paymentId: tab2, chargeId: 'c5', amountIls: 98, subscriptionRef: 's2' });
+  assert.equal(await left(), 2, 'סכום שגוי במנוי לא מוסיף יתרה');
+  await rejects(call('adminCancelSubscription', { uid: anonUid }, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת מבטל מנוי של אחר');
+  await rejects(call('cancelSubscription', {}, lawyerToken), 'FAILED_PRECONDITION', 'אין מה לבטל בלי מנוי');
+  await call('cancelSubscription', {}, anonToken);
+  assert.deepEqual((await fdb.collection('subscriptions').get()).docs.map((d) => d.get('status')), ['canceled', 'canceled'], 'הביטול חל על כל המנויים');
+  const mineNow = await call('billingStatus', {}, anonToken);
+  assert.deepEqual([mineNow.subscription.status, mineNow.left.drafts, mineNow.payments.length], ['canceled', 2, 6]);
+  assert.deepEqual((await call('billingStatus', {}, lawyerToken)).payments, []);
+  const view = await call('adminTraffic', {}, adminToken);
+  const payer = view.users.find((u) => u.uid === anonUid);
+  assert.deepEqual([payer.paid, payer.subscription, payer.granted.drafts], [true, null, 3]);
+  assert.deepEqual(view.review.map((x) => [x.id, x.reasons]).sort(), [['c2', ['amount']], ['c5', ['amount', 'double']]]);
+  await rejects(call('adminResolvePayment', { id: 'c2' }, anonToken), 'PERMISSION_DENIED', 'רק מנהל מערכת סוגר חיוב לבדיקה');
+  await call('adminResolvePayment', { id: 'c2' }, adminToken);
+  // ספק שמסרב לבטל מנוי אחד לא משאיר את השני מחויב
+  const [tab3, tab4] = [await buy('monthly'), await buy('monthly')];
+  await pay({ kind: 'paid', paymentId: tab3, chargeId: 'c6', amountIls: 99, subscriptionRef: 'a-stuck' });
+  await pay({ kind: 'paid', paymentId: tab4, chargeId: 'c7', amountIls: 99, subscriptionRef: 's4' });
+  await rejects(call('cancelSubscription', {}, anonToken), 'UNAVAILABLE', 'ביטול שנכשל לא מוצג כהצלחה');
+  const statusOf = async (id) => (await fdb.doc(`subscriptions/${id}`).get()).get('status');
+  assert.deepEqual([await statusOf('a-stuck'), await statusOf('s4')], ['active', 'canceled']);
+  await fdb.doc('subscriptions/a-stuck').update({ status: 'canceled' });
+  await pay({ kind: 'refunded', chargeId: 'c6' });
+  await pay({ kind: 'refunded', chargeId: 'c7' });
+  // אחרי שהכול הוחזר, תקרת העלות חוזרת לזו של הניסיון
+  await pay({ kind: 'refunded', chargeId: 'c1' });
+  await pay({ kind: 'refunded', chargeId: 'c3' });
+  const back = (await call('adminTraffic', {}, adminToken)).users.find((u) => u.uid === anonUid);
+  assert.deepEqual([back.paid, back.granted.drafts], [false, 0]);
+  await call('adminSetUserLimits', { uid: anonUid, ...limits, drafts: 9 }, adminToken);
+  console.log('  ✓ מנוי: חידוש, החזר, כשל בחיוב וביטול');
   await call('adminEndTrial', { uid: anonUid }, adminToken);
   assert.ok((await call('requestDraft', { orgId: g2.guestOrg, caseId: moved.id, instructions: 'ערר על החלטת שחרור, אחרי הניסיון' }, anonToken)).draftId);
   console.log('  ✓ פתיחת חשבון מעבירה את המסמכים, ומנהל המערכת פותח שימוש רגיל');

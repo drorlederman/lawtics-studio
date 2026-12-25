@@ -2,6 +2,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { ENFORCE_APP_CHECK, REGION, isEmulator } from '../config';
+import { LIVE, type ReviewReason } from '../billing/ledger';
 import { writeAudit } from '../lib/audit';
 import { db, FieldValue } from '../lib/firebase';
 import { sweepGuests } from '../lib/guests';
@@ -27,19 +28,24 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
   await requirePlatformAdmin(req);
   await sweepGuests().catch(() => undefined);
   const month = monthKey();
-  const [accounts, stats, limits, usage, trial, trialOrgs] = await Promise.all([
+  const [accounts, stats, limits, usage, trial, trialOrgs, grants, subs, reviews] = await Promise.all([
     getAuth().listUsers(MAX_USERS),
     db.collection('userStats').orderBy('lastAt', 'desc').limit(MAX_USERS).get(),
     db.collection('userLimits').get(),
     db.collection(`usage/${month}/users`).select('costUsd', 'ocrPages').get(),
     getTrial(),
     db.collection('orgs').where('plan', '==', 'trial').select('kind').get(),
+    db.collection('userGrants').get(),
+    db.collection('subscriptions').where('status', 'in', LIVE).select('uid', 'status').get(),
+    db.collection('payments').where('needsReview', '==', true).limit(100).get(),
   ]);
   // מי חבר בארגון בניסיון (לא אנונימי)
   const personal = trialOrgs.docs.filter((o) => o.get('kind') !== 'guest');
   const onTrial = new Set((await Promise.all(personal.map((o) => o.ref.collection('members').select().get()))).flatMap((m) => m.docs.map((d) => d.id)));
 
   const statOf = new Map(stats.docs.map((d) => [d.id, d]));
+  const subOf = new Map(subs.docs.map((d) => [d.get('uid') as string, d.get('status') as string]));
+  const grantOf = new Map(grants.docs.map((d) => [d.id, d]));
   const limitOf = new Map(limits.docs.map((d) => [d.id, d.data()]));
   const usageOf = new Map(usage.docs.map((d) => [d.id, d]));
   const row = (uid: string, base: { email: string | null; joinedAt: number | null; lastSignIn: number | null; disabled: boolean }) => {
@@ -60,6 +66,9 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
       costUsd: Number(usageOf.get(uid)?.get('costUsd') ?? 0),
       ocrPages: Number(usageOf.get(uid)?.get('ocrPages') ?? 0),
       limits: parseLimits(limitOf.get(uid)),
+      granted: counts(grantOf.get(uid)?.get('granted')),
+      paid: grantOf.get(uid)?.get('paid') === true,
+      subscription: subOf.get(uid) ?? null,
     };
   };
   const users = [
@@ -74,7 +83,13 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
     ...stats.docs.filter((d) => isGuest(d.id) && d.get('claimed') !== true).map((d) => row(d.id, { email: null, joinedAt: null, lastSignIn: null, disabled: false })),
   ].sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   // בלי מייל אי אפשר לפתוח חשבון דרך הבוט, ולכן המסך מתריע
-  return { month, trial, users, mailReady: await mailReady(), truncated: !!accounts.pageToken || stats.size === MAX_USERS };
+  return { month, trial, users, mailReady: await mailReady(), review: reviews.docs.map((d) => ({
+    id: d.id,
+    uid: String(d.get('uid')),
+    amountIls: Number(d.get('amountIls')),
+    reasons: (d.get('review') ?? []) as ReviewReason[],
+    at: ms(d.get('createdAt')),
+  })), truncated: !!accounts.pageToken || stats.size === MAX_USERS };
 });
 
 const EVENTS = 200;
@@ -128,6 +143,9 @@ export const adminEndTrial = onCall(callOpts(), async (req) => {
   const { uid } = parse(z.object({ uid: uidSchema }), req.data);
   if (isGuest(uid)) throw new HttpsError('failed-precondition', 'משתמש אנונימי צריך קודם לפתוח חשבון. אפשר להגדיל לו את המכסה.');
   await db.runTransaction(async (tx) => {
+    if (!(await tx.get(db.collection('subscriptions').where('uid', '==', uid).where('status', 'in', LIVE))).empty) {
+      throw new HttpsError('failed-precondition', 'למשתמש יש מנוי בתשלום. קודם מבטלים אותו, כדי שלא ימשיך להיות מחויב.');
+    }
     const ids = ((await tx.get(db.doc(`users/${uid}`))).get('orgIds') ?? []) as string[];
     const orgs = await Promise.all(ids.map((o) => tx.get(db.doc(`orgs/${o}`))));
     const trials = orgs.filter((o) => o.get('plan') === 'trial');
@@ -147,7 +165,7 @@ export const adminSetTrial = onCall(callOpts(), async (req) => {
   const admin = await requirePlatformAdmin(req);
   const n = z.number().int().min(0).max(1000);
   const usd = z.number().min(0).max(10_000);
-  const input = parse(z.object({ enabled: z.boolean(), drafts: n, edits: n, documents: n, userUsd: usd, dailyUsd: usd }), req.data);
+  const input = parse(z.object({ enabled: z.boolean(), drafts: n, edits: n, documents: n, userUsd: usd, paidUserUsd: usd, dailyUsd: usd }), req.data);
   await db.runTransaction(async (tx) => {
     tx.set(db.doc('platformSettings/trial'), { ...input, updatedAt: FieldValue.serverTimestamp(), updatedBy: admin.uid });
     platformAudit({ action: 'trial.updated', actorUid: admin.uid, ...input }, tx);

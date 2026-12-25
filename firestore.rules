@@ -170,6 +170,19 @@ service cloud.firestore {
     match /userStats/{userId} {
       allow read, write: if false;
     }
+    // תשלומים ויתרות: המשתמש רואה אותם דרך billingStatus
+    match /userGrants/{userId} {
+      allow read, write: if false;
+    }
+    match /checkouts/{checkoutId} {
+      allow read, write: if false;
+    }
+    match /subscriptions/{subscriptionId} {
+      allow read, write: if false;
+    }
+    match /payments/{paymentId} {
+      allow read, write: if false;
+    }
     match /channelLocks/{lockId} {
       allow read, write: if false;
     }

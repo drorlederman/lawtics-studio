@@ -16,11 +16,13 @@ import {
   fmtUsd,
   limitFor,
   userLabel,
+  type PaymentReview,
   type TrafficDetail,
   type TrafficUser,
   type TrialSettings,
   type Unit,
 } from '@/lib/platform';
+import { adminCancelSubscription, adminGetPlans, adminResolvePayment, adminSetPlans, fmtIls, type Plan } from '@/lib/billing';
 import { errorMessage } from '@/lib/types';
 
 const UNITS: Unit[] = ['drafts', 'edits', 'documents'];
@@ -71,9 +73,9 @@ function useSave() {
 function TrialForm({ trial, onSaved }: { trial: TrialSettings; onSaved: () => void }) {
   const { busy, save, status } = useSave();
   const [enabled, setEnabled] = useState(trial.enabled);
-  const keys = [...UNITS, 'userUsd', 'dailyUsd'] as const;
+  const keys = [...UNITS, 'userUsd', 'paidUserUsd', 'dailyUsd'] as const;
   const [v, setV] = useState(() => Object.fromEntries(keys.map((k) => [k, String(trial[k])])) as Record<(typeof keys)[number], string>);
-  const labels = { ...UNIT_LABELS, userUsd: 'עלות חודשית למשתמש ($)', dailyUsd: 'עלות יומית לכל המשתמשים בניסיון ($)' };
+  const labels = { ...UNIT_LABELS, userUsd: 'עלות חודשית למשתמש בניסיון ($)', paidUserUsd: 'עלות חודשית למשתמש ששילם ($)', dailyUsd: 'עלות יומית לכל המשתמשים בניסיון ($)' };
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -109,6 +111,105 @@ function TrialForm({ trial, onSaved }: { trial: TrialSettings; onSaved: () => vo
   );
 }
 
+const REASONS: Record<PaymentReview['reasons'][number], string> = {
+  amount: 'הסכום שונה ממה שנמכר, ולכן לא נוספה יתרה',
+  reused: 'אותו תשלום שולם פעמיים',
+  canceled: 'חיוב אחרי שהמנוי בוטל',
+  double: 'מנוי נוסף כשכבר היה מנוי',
+  'not-eligible': 'המשתמש כבר לא בניסיון ולא היה צריך לשלם',
+};
+
+function Review({ items, users, onSaved }: { items: PaymentReview[]; users: TrafficUser[]; onSaved: () => void }) {
+  const { busy, save, status } = useSave();
+  return (
+    <section className="card" aria-labelledby="review-h">
+      <h2 id="review-h">חיובים לבדיקה ({fmtNum(items.length)})</h2>
+      <p className="muted small" style={{ margin: 0 }}>
+        בדקו אותם אצל חברת הסליקה, ואם צריך החזירו שם את הכסף.
+      </p>
+      <ul className="plain-list">
+        {items.map((p) => (
+          <li key={p.id} className="row">
+            <span>
+              {userLabel(users.find((u) => u.uid === p.uid) ?? { uid: p.uid, email: null, guest: false })} · <bdi>{fmtIls(p.amountIls)}</bdi> · {p.reasons.map((x) => REASONS[x]).join('; ')}{' '}
+              <span className="muted small">{fmtTime(p.at)}</span>
+            </span>
+            <button className="btn btn-secondary" disabled={busy} onClick={() => void save(() => adminResolvePayment({ id: p.id }).then(onSaved), 'סומן כטופל.')}>
+              טופל
+            </button>
+          </li>
+        ))}
+      </ul>
+      {status}
+    </section>
+  );
+}
+
+type PlanDraft = Record<keyof Omit<Plan, 'id'>, string>;
+
+function PlansForm() {
+  const { busy, save, status } = useSave();
+  const [open, setOpen] = useState(true);
+  const [v, setV] = useState<Record<Plan['id'], PlanDraft>>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    adminGetPlans({})
+      .then((r) => {
+        setOpen(r.open);
+        setV(Object.fromEntries(r.plans.map((p) => [p.id, { name: p.name, priceIls: p.priceIls?.toString() ?? '', drafts: String(p.drafts), edits: String(p.edits), documents: String(p.documents) }])) as Record<Plan['id'], PlanDraft>);
+      })
+      .catch((e) => setError(errorMessage(e)));
+  }, []);
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!v) return;
+    const plan = (p: PlanDraft) => ({ name: p.name, priceIls: toLimit(p.priceIls), drafts: Number(p.drafts), edits: Number(p.edits), documents: Number(p.documents) });
+    void save(() => adminSetPlans({ pack: plan(v.pack), monthly: plan(v.monthly) }), 'המחירים נשמרו. הם חלים על רכישות חדשות.');
+  }
+
+  return (
+    <section className="card" aria-labelledby="plans-h">
+      <h2 id="plans-h">חבילות ומחירים</h2>
+      <p className="muted small" style={{ margin: 0 }}>
+        מה שאפשר לקנות אחרי הניסיון. המחיר בשקלים, כולל מע&quot;מ. תוכנית בלי מחיר לא נמכרת. מה שנקנה ולא נוצל נשמר.
+      </p>
+      {!open && <p className="muted">הסליקה עוד לא מחוברת, ולכן המשתמשים לא רואים עדיין אפשרות לקנות. אפשר כבר לקבוע מחירים.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {v && (
+        <form className="stack" onSubmit={onSubmit}>
+          {(['pack', 'monthly'] as const).map((id) => (
+            <fieldset key={id} className="row" style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend className="sub-h">{id === 'pack' ? 'תשלום חד-פעמי' : 'חיוב כל חודש'}</legend>
+              {(['name', 'priceIls', ...UNITS] as const).map((k) => (
+                <label className="field" key={k}>
+                  <span>{k === 'name' ? 'שם' : k === 'priceIls' ? 'מחיר (₪)' : UNIT_LABELS[k]}</span>
+                  <input
+                    type={k === 'name' ? 'text' : 'number'}
+                    min={k === 'name' ? undefined : k === 'priceIls' ? 1 : 0}
+                    step={k === 'priceIls' ? '0.01' : undefined}
+                    dir={k === 'name' ? undefined : 'ltr'}
+                    required={k !== 'priceIls'}
+                    value={v[id][k]}
+                    onChange={(e) => setV({ ...v, [id]: { ...v[id], [k]: e.target.value } })}
+                  />
+                </label>
+              ))}
+            </fieldset>
+          ))}
+          <div>
+            <button className="btn" disabled={busy}>
+              שמירת המחירים
+            </button>
+          </div>
+        </form>
+      )}
+      {status}
+    </section>
+  );
+}
+
 function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: TrialSettings; self: boolean; onSaved: () => void }) {
   const { busy, save, status } = useSave();
   const str = (n: number | null) => n?.toString() ?? '';
@@ -119,7 +220,7 @@ function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: 
     monthlyUsd: str(user.limits.monthlyUsd),
   });
   const [blocked, setBlocked] = useState(user.limits.blocked);
-  const fallback = (k: Unit | 'monthlyUsd') => (user.trial ? String(k === 'monthlyUsd' ? trial.userUsd : trial[k]) : 'ברירת מחדל');
+  const fallback = (k: Unit | 'monthlyUsd') => (user.trial ? String(k === 'monthlyUsd' ? (user.paid ? trial.paidUserUsd : trial.userUsd) : trial[k]) : 'ברירת מחדל');
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -141,7 +242,7 @@ function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: 
     <>
       <h3 className="sub-h">המכסה של המשתמש</h3>
       <p className="muted small" style={{ margin: 0 }}>
-        {user.trial ? 'סך הכול לתקופת הניסיון, כולל מה שכבר נוצל.' : 'לכל חודש קלנדרי.'} שדה ריק = ברירת המחדל. 0 = חסום.
+        {user.trial ? 'סך הכול לתקופת הניסיון, כולל מה שכבר נוצל. מה שנקנה בתשלום נוסף על זה.' : 'לכל חודש קלנדרי.'} שדה ריק = ברירת המחדל. 0 = חסום.
       </p>
       <form className="stack" onSubmit={onSubmit}>
         <div className="row">
@@ -192,6 +293,7 @@ function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: 
 function Details({ user, trial, self, onSaved, onClose }: { user: TrafficUser; trial: TrialSettings; self: boolean; onSaved: () => void; onClose: () => void }) {
   const [d, setD] = useState<TrafficDetail>();
   const [error, setError] = useState('');
+  const { busy, save, status } = useSave();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -238,6 +340,25 @@ function Details({ user, trial, self, onSaved, onClose }: { user: TrafficUser; t
         </dd>
       </dl>
 
+      {user.subscription && (
+        <div className="stack">
+          <p style={{ margin: 0 }}>
+            יש מנוי בתשלום{user.subscription === 'failed' ? ', והחיוב האחרון לא עבר' : ''}. השהיה או חסימה לא עוצרות את החיוב, ולכן קודם מבטלים את המנוי.
+          </p>
+          <div>
+            <button
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm('לבטל את המנוי של המשתמש? לא יהיו חיובים נוספים.')) void save(() => adminCancelSubscription({ uid: user.uid }).then(onSaved), 'המנוי בוטל.');
+              }}
+            >
+              ביטול המנוי
+            </button>
+          </div>
+        </div>
+      )}
+      {status}
       <LimitsForm user={user} trial={trial} self={self} onSaved={onSaved} />
 
       {error && <p className="error" role="alert">{error}</p>}
@@ -336,6 +457,8 @@ function Traffic() {
               שליחת המיילים לא מוגדרת (הסוד SMTP_URL), ולכן מי שמשתמש בבוט בלי חשבון לא יכול לפתוח חשבון.
             </p>
           )}
+          {r.review.length > 0 && <Review items={r.review} users={r.users} onSaved={reload} />}
+          <PlansForm />
           <TrialForm trial={r.trial} onSaved={reload} />
           {selected && (
             <Details key={selected.uid} user={selected} trial={r.trial} self={selected.uid === me?.uid} onSaved={reload} onClose={() => setOpen(undefined)} />
@@ -381,7 +504,7 @@ function Traffic() {
                       <tr key={u.uid}>
                         <td>
                           <span style={{ overflowWrap: 'anywhere' }}>{userLabel(u)}</span>{' '}
-                          {u.trial && !u.guest && <span className="badge">ניסיון</span>}
+                          {u.trial && !u.guest && <span className="badge">{u.subscription ? 'מנוי' : u.paid ? 'שילם' : 'ניסיון'}</span>}
                           {(u.limits.blocked || u.disabled) && <span className="badge badge-danger">מושהה</span>}
                         </td>
                         <td data-label="שימוש אחרון">{fmtTime(u.lastAt)}</td>
