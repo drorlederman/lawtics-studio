@@ -16,6 +16,7 @@ const FAILURES: Record<string, string> = {
   'too-long': 'החומר ארוך מדי בשביל בקשה אחת. באתר אפשר לבחור רק חלק מהמסמכים.',
   'model-quota': 'המערכת עמוסה עכשיו. כדאי לנסות שוב בעוד כמה דקות.',
   'not-docx': 'זה לא קובץ Word תקין. אפשר לתקן רק קובצי DOCX.',
+  'sources-unread': 'לא הצלחתי לקרוא את המסמכים שבתיק, ולכן לא כתבתי. כדאי לשלוח אותם שוב, כקובץ PDF או כצילום ברור.',
   'too-large': 'הקובץ גדול מדי לתיקון.',
   'no-comments': 'לא מצאתי בקובץ הערות פתוחות לביצוע.',
 };
@@ -40,6 +41,18 @@ export function caption(kind: 'draft' | 'edit', d: Record<string, unknown>, case
     'ב-Word, בלשונית "סקירה", אפשר לקבל או לדחות כל שינוי.',
     REMINDER,
   ].join('\n');
+}
+
+/** מה שהמשתמש חייב לדעת על המקורות של הטיוטה */
+export function sourceNotes(d: Record<string, unknown>): string {
+  const names = (v: unknown) => ((v ?? []) as string[]).slice(0, 10).map((x) => `• ${String(x).slice(0, 100)}`);
+  const unread = names(d.unreadSources);
+  const cut = names(d.cutSources);
+  return [
+    ...(d.thin ? [`שימו לב: חסר בטיוטה הזו הרבה תוכן${d.refunded ? ', ולכן לא ספרתי אותה' : ''}. כדאי לשלוח את המסמכים החסרים או לפרט יותר, ואז לבקש ${d.refunded ? 'מסמך חדש' : 'להשלים אותה'}.`] : []),
+    ...(unread.length ? [`לא הצלחתי לקרוא, ולכן לא השתמשתי:\n${unread.join('\n')}`] : []),
+    ...(cut.length ? [`ארוכים מדי, ולכן קראתי רק את החלק הראשון:\n${cut.join('\n')}`] : []),
+  ].join('\n\n');
 }
 
 /** דברים שכדאי לבדוק בטיוטה, בהודעה נפרדת */
@@ -109,7 +122,7 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
       await sendText(chatId, 'הקובץ מוכן, אבל השליחה לכאן נכשלה.', [[{ text: 'לשלוח שוב', data: `re:${id}` }]]);
       return;
     }
-    const points = kind === 'draft' ? openPoints(data) : '';
+    const points = kind === 'draft' ? [sourceNotes(data), openPoints(data)].filter(Boolean).join('\n\n') : '';
     if (points && (await allowed())) await sendText(chatId, points);
     if (isGuest(uid)) {
       const left = await checkUnit(key.orgId, uid, 'edits').then((x) => x.left ?? 0, () => 0);

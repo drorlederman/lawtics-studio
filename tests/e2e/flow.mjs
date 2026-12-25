@@ -570,6 +570,26 @@ console.log('טלגרם');
   await until(has('אין לך גישה'), 'אנונימי לא מגיע לתיק של משרד');
   await upload(ANON, 'סודי-ביותר.txt', Buffer.from('כתב תביעה: הנתבע חייב 5,000 ש"ח. '.repeat(5)));
   await until(has('שמרתי'), 'מסמך אנונימי');
+  // חסר המסמך שעליו עונים: שואלים לפני שמנצלים את המכסה, ומתחילים לבד כשהוא מגיע
+  await say(ANON, 'צריך תגובה על עמדת המדינה בבקשה שלי');
+  const confirm = await until(has('להכין מסמך חדש?'), 'אישור תגובה');
+  assert.ok(confirm.text.includes('סודי-ביותר') || confirm.text.includes('עוד בקריאה'), 'המשתמש רואה אילו מסמכים יש');
+  await press(ANON, confirm.buttons.find((b) => b.callback_data.startsWith('go:')).callback_data);
+  const lacking = await until(has('חסר לי: עמדת המדינה'), 'בקשת המסמך החסר');
+  assert.ok(lacking.buttons.some((b) => b.callback_data.startsWith('any:')));
+  await press(ANON, confirm.buttons.find((b) => b.callback_data.startsWith('go:')).callback_data);
+  await until(has('חסר לי: עמדת המדינה'), 'לחיצה חוזרת מקבלת את אותה תשובה');
+  assert.equal((await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.drafts') ?? 0, 0, 'המכסה לא נוצלה');
+  await upload(ANON, 'עמדה.txt', Buffer.from('עמדת המדינה: יש לדחות את הבקשה. '.repeat(5)));
+  await until(has('התחלתי לכתוב'), 'התחלה אוטומטית אחרי שהמסמך הגיע');
+  await until((m) => m.method === 'sendDocument', 'תגובה ב-Word');
+  const [reply] = (await fdb.collection(`orgs/${g1.guestOrg}/cases/${g1.current.caseId}/drafts`).get()).docs;
+  assert.equal(reply.get('sourcesUsed'), 2);
+  const main = await fdb.doc(`orgs/${g1.guestOrg}/cases/${g1.current.caseId}/documents/${reply.get('targetDocId')}`).get();
+  assert.equal(main.get('name'), 'עמדה.txt');
+  await fdb.doc(`userStats/${g1.uid}`).update({ 'trial.drafts': 0, 'trial.documents': 1 });
+  await until(has('סבבי תיקונים שנשארו'), 'סוף הטיוטה הראשונה');
+
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   const gGo = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((b) => b.callback_data.startsWith('go:')).callback_data;
   await press(ANON, gGo);
