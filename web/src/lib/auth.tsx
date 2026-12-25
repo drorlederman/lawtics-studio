@@ -54,6 +54,7 @@ async function loadMemberships(uid: string): Promise<Membership[]> {
         return {
           orgId,
           orgName: org.get('name') as string,
+          plan: (org.get('plan') as string | undefined) ?? null,
           role: member.get('role') as OrgRole,
           tracks: (org.get('tracks') ?? []) as Track[],
         } satisfies Membership;

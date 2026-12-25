@@ -475,7 +475,7 @@ describe('מכסות ומרחבים אנונימיים', () => {
   it('מכסות ומונים סגורים ללקוח, גם למשתמש עצמו ולמנהל מערכת', async () => {
     const padmin = fs('padmin', { ...verified('padmin@example.com'), platformAdmin: true } as never);
     for (const [db, uid] of [[fs('editor'), 'editor'], [padmin, 'editor']] as const) {
-      for (const path of [`userLimits/${uid}`, `userStats/${uid}`, 'platformSettings/trial', 'guestDeletions/x']) {
+      for (const path of [`userLimits/${uid}`, `userStats/${uid}`, `userGrants/${uid}`, 'payments/p1', 'checkouts/c1', 'subscriptions/s1', 'platformSettings/plans', 'platformSettings/trial', 'guestDeletions/x']) {
         await assertFails(getDoc(doc(db, path)));
         await assertFails(setDoc(doc(db, path), { drafts: 999 }));
       }

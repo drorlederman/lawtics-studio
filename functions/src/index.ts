@@ -33,3 +33,4 @@ export { onMailQueued } from './mail/send';
 export { telegramWebhook, onChannelMessage } from './channels/agent';
 export { channelStatus, createChannelLink, revokeChannelLink, adminSetTelegram } from './channels/links';
 export { adminTraffic, adminUserTraffic, adminSetUserLimits, adminEndTrial, adminSetTrial } from './admin/traffic';
+export { adminCancelSubscription, adminGetPlans, adminResolvePayment, adminSetPlans, billingStatus, cancelSubscription, paymentWebhook, startCheckout } from './billing/billing';

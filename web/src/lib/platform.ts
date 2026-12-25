@@ -121,6 +121,7 @@ export const UNIT_LABELS: Record<Unit, string> = { drafts: 'מסמכים שנו�
 export interface TrialSettings extends Record<Unit, number> {
   enabled: boolean;
   userUsd: number;
+  paidUserUsd: number;
   dailyUsd: number;
 }
 export interface UserLimits extends Record<Unit, number | null> {
@@ -142,13 +143,23 @@ export interface TrafficUser {
   costUsd: number;
   ocrPages: number;
   limits: UserLimits;
+  granted: Record<Unit, number>;
+  paid: boolean;
+  subscription: string | null;
+}
+export interface PaymentReview {
+  id: string;
+  uid: string;
+  amountIls: number;
+  reasons: ('amount' | 'reused' | 'canceled' | 'double' | 'not-eligible')[];
+  at: number | null;
 }
 export interface TrafficDetail {
   events: { action: string; at: number | null }[];
   files: { type: string; size: number; pages: number | null; status: string; at: number | null }[];
 }
 
-export const adminTraffic = call<Record<string, never>, { month: string; trial: TrialSettings; users: TrafficUser[]; truncated: boolean; mailReady: boolean }>('adminTraffic');
+export const adminTraffic = call<Record<string, never>, { month: string; trial: TrialSettings; users: TrafficUser[]; truncated: boolean; mailReady: boolean; review: PaymentReview[] }>('adminTraffic');
 export const adminUserTraffic = call<{ uid: string }, TrafficDetail>('adminUserTraffic');
 export const adminSetUserLimits = call<UserLimits & { uid: string }, { ok: true }>('adminSetUserLimits');
 export const adminEndTrial = call<{ uid: string }, { ok: true }>('adminEndTrial');
@@ -156,4 +167,5 @@ export const adminSetTrial = call<TrialSettings, { ok: true }>('adminSetTrial');
 
 export const userLabel = (u: Pick<TrafficUser, 'uid' | 'email' | 'guest'>) => (u.guest ? `אנונימי ${u.uid.slice(6, 12)}` : (u.email ?? u.uid));
 /** המכסה שחלה בפועל. null = בלי הגבלה */
-export const limitFor = (u: Pick<TrafficUser, 'trial' | 'limits'>, trial: TrialSettings, unit: Unit) => u.limits[unit] ?? (u.trial ? trial[unit] : null);
+export const limitFor = (u: Pick<TrafficUser, 'trial' | 'limits' | 'granted'>, trial: TrialSettings, unit: Unit) =>
+  u.trial ? (u.limits[unit] ?? trial[unit]) + u.granted[unit] : u.limits[unit];

@@ -5,6 +5,7 @@ import { db, FieldValue } from './firebase';
  * מכסות פעולה לכל משתמש, באתר ובערוצי ההודעות. נאכפות בשרת לפני כל פעולה.
  *   platformSettings/trial   הגדרות הניסיון החינמי
  *   userLimits/{uid}         מכסה אישית שמנהל המערכת קבע (גוברת על ברירת המחדל)
+ *   userGrants/{uid}         מה שנקנה בתשלום. נוסף על מכסת הניסיון (billing/ledger.ts)
  *   userStats/{uid}          מונים: מספרים ותאריכים בלבד, בלי תוכן ובלי שמות
  * בארגון בניסיון (plan = trial) המכסה היא לכל החיים; אצל לקוח רגיל היא חודשית, וברירת המחדל היא בלי הגבלה.
  */
@@ -18,10 +19,12 @@ export interface TrialSettings {
   documents: number;
   /** תקרת עלות חודשית למשתמש בניסיון, בדולרים */
   userUsd: number;
+  /** תקרת עלות חודשית למשתמש ששילם, בדולרים */
+  paidUserUsd: number;
   /** תקרת עלות יומית לכל המשתמשים בניסיון יחד, בדולרים */
   dailyUsd: number;
 }
-export const DEFAULT_TRIAL: TrialSettings = { enabled: true, drafts: 1, edits: 3, documents: 20, userUsd: 3, dailyUsd: 10 };
+export const DEFAULT_TRIAL: TrialSettings = { enabled: true, drafts: 1, edits: 3, documents: 20, userUsd: 3, paidUserUsd: 30, dailyUsd: 10 };
 
 export interface UserLimits {
   drafts: number | null;
@@ -35,7 +38,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && v >= 0 ? v 
 
 export function parseTrial(d: Record<string, unknown> | undefined): TrialSettings {
   const n = (k: Exclude<keyof TrialSettings, 'enabled'>) => num(d?.[k]) ?? DEFAULT_TRIAL[k];
-  return { enabled: d?.enabled !== false, drafts: n('drafts'), edits: n('edits'), documents: n('documents'), userUsd: n('userUsd'), dailyUsd: n('dailyUsd') };
+  return { enabled: d?.enabled !== false, drafts: n('drafts'), edits: n('edits'), documents: n('documents'), userUsd: n('userUsd'), paidUserUsd: n('paidUserUsd'), dailyUsd: n('dailyUsd') };
 }
 export function parseLimits(d: Record<string, unknown> | undefined): UserLimits {
   return { drafts: num(d?.drafts), edits: num(d?.edits), documents: num(d?.documents), monthlyUsd: num(d?.monthlyUsd), blocked: d?.blocked === true };
@@ -66,9 +69,10 @@ export interface StatsDoc {
 }
 
 /** כמה מותר וכמה נוצל. limit = null אומר בלי הגבלה. */
-export function allowance(unit: Unit, trialOrg: boolean, trial: TrialSettings, own: UserLimits, stats: StatsDoc, month: string) {
+export function allowance(unit: Unit, trialOrg: boolean, trial: TrialSettings, own: UserLimits, stats: StatsDoc, month: string, granted: Counts = {}) {
   const used = trialOrg ? (stats.trial?.[unit] ?? 0) : stats.month === month ? (stats.monthly?.[unit] ?? 0) : 0;
-  return { used, limit: own[unit] ?? (trialOrg ? trial[unit] : null) };
+  if (!trialOrg) return { used, limit: own[unit] };
+  return { used, limit: (own[unit] ?? trial[unit]) + (granted[unit] ?? 0) };
 }
 
 const currentMonth = () => new Date().toISOString().slice(0, 7);
@@ -89,18 +93,19 @@ export async function isTrialOnly(uid: string): Promise<boolean> {
 }
 
 async function load(read: Reader, orgId: string | undefined, uid: string, unit: Unit) {
-  const [scope, trialDoc, limitsDoc, statsDoc] = await Promise.all([
+  const [scope, trialDoc, limitsDoc, statsDoc, grantsDoc] = await Promise.all([
     read(db.doc(orgId ? `orgs/${orgId}` : `users/${uid}`)),
     read(db.doc('platformSettings/trial')),
     read(db.doc(`userLimits/${uid}`)),
     read(db.doc(`userStats/${uid}`)),
+    read(db.doc(`userGrants/${uid}`)),
   ]);
   // שימוש אישי שלא שייך לארגון (סגנון, ספרייה אישית) נחשב ניסיון אצל מי שיש לו רק ארגון בניסיון
   const trialOrg = orgId ? scope.get('plan') === 'trial' : isGuest(uid) || trialOnlyOf(scope, statsDoc);
   const trial = parseTrial(trialDoc.data());
   const own = parseLimits(limitsDoc.data());
   const stats = (statsDoc.data() ?? {}) as StatsDoc;
-  return { trialOrg, trial, own, stats, ...allowance(unit, trialOrg, trial, own, stats, currentMonth()) };
+  return { trialOrg, trial, own, stats, ...allowance(unit, trialOrg, trial, own, stats, currentMonth(), grantsDoc.get('granted')) };
 }
 
 function verify(s: Awaited<ReturnType<typeof load>>, uid: string, unit: Unit) {
@@ -109,7 +114,7 @@ function verify(s: Awaited<ReturnType<typeof load>>, uid: string, unit: Unit) {
   if (s.limit !== null && s.used >= s.limit) {
     throw new QuotaError(
       s.trialOrg
-        ? `${WORDS[unit]} בניסיון החינמי נוצלו. להמשך שימוש אפשר לפנות ל-info@lawtics.co.il`
+        ? `${WORDS[unit]} שעומדים לרשותך נוצלו. אפשרויות להמשך מופיעות באתר, בדף "התוכנית שלי".`
         : `${WORDS[unit]} שהוקצו לך החודש נוצלו. אפשר לפנות למנהל המערכת.`,
       s.trialOrg,
       isGuest(uid),
@@ -122,6 +127,12 @@ export async function checkUnit(orgId: string, uid: string, unit: Unit): Promise
   const s = await load((r) => r.get(), orgId, uid, unit);
   verify(s, uid, unit);
   return { left: s.limit === null ? null : s.limit - s.used };
+}
+
+/** מה נשאר מכל סוג, לתצוגה */
+export async function checkLeft(orgId: string, uid: string): Promise<Record<Unit, number | null>> {
+  const all = await Promise.all(UNITS.map((u) => load((r) => r.get(), orgId, uid, u)));
+  return Object.fromEntries(UNITS.map((u, i) => [u, all[i].limit === null ? null : Math.max(0, all[i].limit! - all[i].used)])) as Record<Unit, number | null>;
 }
 
 /** קובץ נספר פעם אחת. הסימון נשמר על הרשומה, ולכן עיבוד חוזר שמקדים את הטריגר לא עוקף את המכסה. */

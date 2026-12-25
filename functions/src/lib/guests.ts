@@ -4,7 +4,7 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { isEmulator } from '../config';
 import { writeAudit } from './audit';
-import { parseLimits, type Counts, type UserLimits } from './quotas';
+import { parseLimits, parseTrial, type Counts, type UserLimits } from './quotas';
 
 /** מרחב אנונימי שלא היה בו שימוש נמחק אחרי הזמן הזה */
 export const GUEST_DAYS = 30;
@@ -79,7 +79,7 @@ export async function prepareClaim(tx: FirebaseFirestore.Transaction, org: Fireb
   const guest = org.get('guestUid') as string;
   const linkRef = db.doc(`channelLinks/${org.get('guestLink')}`);
   const month = new Date().toISOString().slice(0, 7);
-  const [cases, guestStats, myStats, user, link, deletion, guestLimits, myLimits, spent] = await Promise.all([
+  const [cases, guestStats, myStats, user, link, deletion, guestLimits, myLimits, spent, grants, trialDoc] = await Promise.all([
     tx.get(org.ref.collection('cases')),
     tx.get(db.doc(`userStats/${guest}`)),
     tx.get(db.doc(`userStats/${uid}`)),
@@ -89,7 +89,11 @@ export async function prepareClaim(tx: FirebaseFirestore.Transaction, org: Fireb
     tx.get(db.doc(`userLimits/${guest}`)),
     tx.get(db.doc(`userLimits/${uid}`)),
     tx.get(db.doc(`usage/${month}/users/${guest}`)),
+    tx.get(db.doc(`userGrants/${uid}`)),
+    tx.get(db.doc('platformSettings/trial')),
   ]);
+  const paid = grants.get('paid') === true;
+  const trial = parseTrial(trialDoc.data());
   // קריאת החיבור מונעת מעבר ומחיקה בו-זמנית
   if (link.get('guestOrg') !== org.id || link.get('uid') !== guest || deletion.exists) {
     throw new HttpsError('failed-precondition', 'המסמכים האלה נמחקו, ואי אפשר להעביר אותם');
@@ -130,7 +134,9 @@ export async function prepareClaim(tx: FirebaseFirestore.Transaction, org: Fireb
     tx.set(guestStats.ref, { claimed: true }, { merge: true });
     const a = (guestStats.get('trial') ?? {}) as Counts;
     const b = (myStats.get('trial') ?? {}) as Counts;
-    const sum = (k: keyof Counts) => (a[k] ?? 0) + (b[k] ?? 0);
+    const merged = guestLimits.exists && !paid ? mergeLimits(parseLimits(guestLimits.data()), myLimits.exists ? parseLimits(myLimits.data()) : null) : null;
+    const own = merged ?? parseLimits(myLimits.data());
+    const sum = (k: keyof Counts) => mergeUsed(a[k] ?? 0, b[k] ?? 0, own[k] ?? trial[k]);
     const before = myStats.get('carried.month') === month ? Number(myStats.get('carried.usd') ?? 0) : 0;
     tx.set(
       myStats.ref,
@@ -142,10 +148,7 @@ export async function prepareClaim(tx: FirebaseFirestore.Transaction, org: Fireb
       },
       { merge: true },
     );
-    if (guestLimits.exists) {
-      const limits = mergeLimits(parseLimits(guestLimits.data()), myLimits.exists ? parseLimits(myLimits.data()) : null);
-      tx.set(myLimits.ref, { ...limits, updatedAt: FieldValue.serverTimestamp(), updatedBy: guestLimits.get('updatedBy') ?? null });
-    }
+    if (merged) tx.set(myLimits.ref, { ...merged, updatedAt: FieldValue.serverTimestamp(), updatedBy: guestLimits.get('updatedBy') ?? null });
   };
 }
 
@@ -161,3 +164,6 @@ export function mergeLimits(guest: UserLimits, own: UserLimits | null): UserLimi
     blocked: guest.blocked || own.blocked,
   };
 }
+
+/** השימוש מהצ'אט יורד רק מהחלק החינמי, ולא ממה שנקנה או ייקנה */
+export const mergeUsed = (guest: number, own: number, free: number) => Math.max(own, Math.min(guest + own, free));

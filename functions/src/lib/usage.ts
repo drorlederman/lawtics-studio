@@ -121,16 +121,20 @@ export function monthKey(d = new Date()): string {
 /** מפתח בטוח לשדה במפה (בלי נקודות ולוכסנים) */
 const safeKey = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
 
+const isPaying = async (uid: string) => (await db.doc(`userGrants/${uid}`).get()).get('paid') === true;
+
 const trialCache = new Map<string, { at: number; value: boolean }>();
 
 /** האם השימוש הוא בתקופת ניסיון (אנונימי או חשבון שעוד לא סיים אותה). נשמר לדקה. */
 async function inTrial(orgId: string | undefined, uid: string | undefined): Promise<boolean> {
   if (uid && isGuest(uid)) return true;
   if (!orgId && !uid) return false;
-  const path = orgId ? `orgs/${orgId}` : `users/${uid}`;
+  const path = `${orgId ?? ''}|${uid ?? ''}`;
   const hit = trialCache.get(path);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
-  const value = orgId ? (await db.doc(path).get()).get('plan') === 'trial' : await isTrialOnly(uid!);
+  const trial = orgId ? (await db.doc(`orgs/${orgId}`).get()).get('plan') === 'trial' : await isTrialOnly(uid!);
+  // מי ששילם לא נספר בתקרה היומית של הניסיון החינמי
+  const value = trial && !(uid && (await isPaying(uid)));
   if (trialCache.size > 1000) trialCache.clear();
   trialCache.set(path, { at: Date.now(), value });
   return value;
@@ -227,7 +231,7 @@ export const BUDGET_MESSAGES: Record<BudgetError['scope'], string> = {
   org: 'הארגון הגיע לתקרת העלות החודשית שלו. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
   trial: 'תקציב הניסיון החינמי נוצל. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
   blocked: 'השימוש שלך הושהה. אפשר לפנות ל-info@lawtics.co.il',
-  user: 'הגעת לתקרת העלות החודשית למשתמש. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
+  user: 'הגעת לתקרת השימוש החודשית למשתמש. אפשר לפנות למנהל המערכת, או ל-info@lawtics.co.il',
 };
 
 /**
@@ -259,12 +263,15 @@ export async function checkBudget(orgId: string | undefined, uid: string | undef
   if (own?.blocked) throw new BudgetError('blocked');
   // בניסיון יש תקרה תמיד, גם לשימוש שלא שייך לארגון (סגנון וספרייה אישית). מכסה אישית גוברת.
   const onTrial = orgId ? org?.get('plan') === 'trial' : await isTrialOnly(uid);
-  if (onTrial && Number(today?.get('trialUsd') ?? 0) >= trial.dailyUsd) throw new BudgetError('trial');
+  const paying = onTrial && (await isPaying(uid));
+  if (onTrial && !paying && Number(today?.get('trialUsd') ?? 0) >= trial.dailyUsd) throw new BudgetError('trial');
   // עלות החודש מהצ'אט האנונימי שממנו החשבון נפתח
   const carried = stats?.get('carried.month') === month ? Number(stats?.get('carried.usd') ?? 0) : 0;
   const mine = spent(user) + carried;
   if (own && own.monthlyUsd !== null) {
-    if (mine >= own.monthlyUsd) throw new BudgetError(onTrial ? 'trial' : 'user');
+    if (mine >= own.monthlyUsd) throw new BudgetError(onTrial && !paying ? 'trial' : 'user');
+  } else if (paying) {
+    if (mine >= trial.paidUserUsd) throw new BudgetError('user');
   } else if (onTrial) {
     if (mine >= trial.userUsd) throw new BudgetError('trial');
   } else if (limits.defaultUserMonthlyUsd && spent(user) >= limits.defaultUserMonthlyUsd) throw new BudgetError('user');
