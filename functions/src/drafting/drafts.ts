@@ -8,17 +8,17 @@ import { db, FieldValue } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
-import { writeDraft, type DraftInput } from './agent';
+import { isThin, MAX_SOURCES, writeDraft, type DraftInput } from './agent';
 import { buildDocx } from './docx';
 import { getOrgTemplate } from './template';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
-import { consumeUnit, isTrialOnly, refundUnit } from '../lib/quotas';
+import { consumeUnit, isTrialOnly, refundThinDraft, refundUnit } from '../lib/quotas';
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
-import { protocolForPrompt, type Protocol } from '../documents/protocol';
+import { cutTitles, loadSources, readText } from './sources';
 import { deliverResult } from '../channels/deliver';
 import type { ChannelOrigin } from '../channels/store';
 
@@ -105,23 +105,6 @@ export async function createDraft(uid: string, input: z.infer<typeof draftInput>
   return ref.id;
 }
 
-async function readProtocol(path: string): Promise<string> {
-  try {
-    return protocolForPrompt(JSON.parse(await readText(path)) as Protocol);
-  } catch {
-    return '';
-  }
-}
-
-async function readText(path: string): Promise<string> {
-  try {
-    const [buf] = await getStorage().bucket().file(path).download();
-    return buf.toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
 /** טוען את הדוגמאות שהמשתמש בחר, רק ממקורות שמותר לו לקרוא */
 async function loadExamples(orgId: string, uid: string, refs: DraftRequest['examples']) {
   const out: DraftInput['examples'] = [];
@@ -130,11 +113,11 @@ async function loadExamples(orgId: string, uid: string, refs: DraftRequest['exam
     if (r.kind === 'personal') {
       const s = await db.doc(`users/${uid}/examples/${r.id}`).get();
       if (!s.exists) continue;
-      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: await readText(`users/${uid}/generated/examples/${r.id}.txt`) });
+      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: (await readText(`users/${uid}/generated/examples/${r.id}.txt`)) ?? '' });
     } else if (r.kind === 'org') {
       const s = await db.doc(`orgs/${orgId}/library/${r.id}`).get();
       if (!s.exists) continue;
-      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: await readText(`orgs/${orgId}/generated/library/${r.id}.txt`) });
+      out.push({ title: s.get('title') ?? s.get('name'), docType: s.get('docType'), text: (await readText(`orgs/${orgId}/generated/library/${r.id}.txt`)) ?? '' });
     } else {
       const [meta, content] = await Promise.all([
         db.doc(`globalLibrary/${r.id}`).get(),
@@ -167,16 +150,8 @@ export const onDraftRequested = onDocumentCreated(
       if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
       const c = caseSnap.data() ?? {};
 
-      const sources: DraftInput['sources'] = [];
-      for (const docId of req.sourceDocIds) {
-        const d = await db.doc(`${casePath}/documents/${docId}`).get();
-        if (!d.exists) continue;
-        // פרוטוקול מפוענח: כל קטע עם עמוד, שורה ודובר, כדי שהטיוטה תצטט במדויק
-        const proto = d.get('protocol.path') as string | undefined;
-        const protoText = proto === `${casePath}/generated/protocol/${docId}.json` ? await readProtocol(proto) : '';
-        const text = protoText || (await readText(`${casePath}/generated/text/${docId}.txt`)).replace(/\f/g, '\n');
-        if (text.trim()) sources.push({ title: d.get('title') || d.get('name'), docType: d.get('docType'), text, target: docId === req.targetDocId });
-      }
+      const { sources, unread } = await loadSources(casePath, req.sourceDocIds, req.targetDocId);
+      if (!sources.length && unread.length) throw new Error('sources-unread');
 
       // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
       let styleProfile: string | undefined;
@@ -242,8 +217,16 @@ export const onDraftRequested = onDocumentCreated(
           }
         });
       }
+      const thin = isThin(draft);
+      // מספרים בלבד, בלי תוכן: כדי שאפשר יהיה להבין מהיומן למה טיוטה יצאה דלה
+      logger.info('draft written', { orgId, caseId, draftId, sources: sources.length, unread: unread.length, chars: sources.reduce((n, s) => n + s.text.length, 0), target: sources.some((s) => s.target), thin });
+      const refunded = thin && (await refundThinDraft(orgId, req.createdBy).catch(() => false));
       await ref.update({
         status: 'ready',
+        thin,
+        refunded,
+        unreadSources: unread.slice(0, 30),
+        cutSources: cutTitles(sources, MAX_SOURCES).slice(0, 30),
         draft,
         docxPath,
         sourcesUsed: sources.length,
@@ -253,7 +236,7 @@ export const onDraftRequested = onDocumentCreated(
     } catch (err) {
       logger.error('drafting failed', { orgId, caseId, draftId, err: String(err) });
       const msg = String(err);
-      const code = err instanceof BudgetError ? 'budget' : msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
+      const code = err instanceof BudgetError ? 'budget' : msg.includes('sources-unread') ? 'sources-unread' : msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
       await ref
         .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);

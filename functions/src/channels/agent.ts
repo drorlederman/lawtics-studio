@@ -49,7 +49,7 @@ import {
   type IncomingFile,
   type TgUpdate,
 } from './telegram';
-import { caseDocs, startDraft } from './waiting';
+import { caseDocs, listDocs, startDraft } from './waiting';
 
 const SUPPORT_EMAIL = 'info@lawtics.co.il';
 const MENU = { draft: 'מסמך חדש', cases: 'החלפת תיק', status: 'מה המצב?', human: 'נציג', newCase: 'תיק חדש', join: 'פתיחת חשבון', wipe: 'מחיקת הכול' } as const;
@@ -525,6 +525,7 @@ async function onButton(id: string, link: Link, data: string): Promise<void> {
     return deliverResult(link.last.kind, { orgId, caseId }, a);
   }
   if (kind === 'go' && valid(a) && link.pending?.id === a) return startDraft(id, a, true);
+  if (kind === 'any' && valid(a) && link.pending?.id === a) return startDraft(id, a, true, true);
   if (kind === 'no' && valid(a) && link.pending?.id === a) {
     await patchLink(id, link.uid, { pending: FieldValue.delete() });
     await sendText(link.chatId, 'בסדר, לא הכנתי. אפשר לכתוב לי שוב מה צריך.');
@@ -620,11 +621,13 @@ async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: st
   const docs = await caseDocs(c);
   const count = docs.ready.length + docs.reading;
   const sources =
-    count === 0
+    count + docs.failed === 0
       ? 'בתיק עוד אין מסמכים, אז אכתוב רק לפי מה שכתבת. אפשר גם לשלוח מסמכים קודם.'
-      : count === 1
-        ? 'אשתמש במסמך שבתיק.'
-        : `אשתמש ב-${count} המסמכים שבתיק.`;
+      : [
+          ...(docs.ready.length ? [`המסמכים שקראתי:\n${listDocs(docs)}`] : []),
+          ...(docs.reading ? [`עוד בקריאה: ${docs.reading}. אחכה להם לפני שאתחיל.`] : []),
+          ...(docs.failed ? [`לא הצלחתי לקרוא: ${docs.failed}. כדאי לשלוח אותם שוב.`] : []),
+        ].join('\n');
   await sendText(
     link.chatId,
     `להכין מסמך חדש?\n\nתיק: ${c.title}\nהבקשה: ${instructions.length > 600 ? `${instructions.slice(0, 600)}…` : instructions}\n\n${sources}`,

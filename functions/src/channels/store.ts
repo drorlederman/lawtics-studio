@@ -35,6 +35,11 @@ export interface PendingDraft extends CaseKey {
   instructions: string;
   /** המשתמש אישר, ומחכים שהמסמכים בתיק ייקראו */
   waiting?: boolean;
+  /** המסמכים שהיו בתיק כששאלנו על מסמך חסר, כדי לא לשאול שוב על אותו מצב */
+  asked?: string;
+  missing?: string;
+  /** המשתמש ביקש להמשיך גם בלי המסמך החסר */
+  anyway?: boolean;
 }
 export interface HeldFile {
   id: string;

@@ -66,6 +66,7 @@ export interface StatsDoc {
   trial?: Counts;
   month?: string;
   monthly?: Counts;
+  thinRefunded?: boolean;
 }
 
 /** כמה מותר וכמה נוצל. limit = null אומר בלי הגבלה. */
@@ -172,6 +173,20 @@ export async function refundUnit(orgId: string, uid: string, unit: Unit): Promis
   await db.runTransaction(async (tx) => {
     const s = await load((r) => tx.get(r), orgId, uid, unit);
     if (s.used > 0) write(tx, s, uid, unit, -1);
+  });
+}
+
+/**
+ * טיוטה שיצאה כמעט ריקה מוחזרת פעם אחת בלבד לכל משתמש. התוכן מושפע מהבקשה,
+ * ולכן החזרה בלי הגבלה הייתה מאפשרת לעקוף את המכסה. מחזיר אם היחידה הוחזרה.
+ */
+export async function refundThinDraft(orgId: string, uid: string): Promise<boolean> {
+  return db.runTransaction(async (tx) => {
+    const s = await load((r) => tx.get(r), orgId, uid, 'drafts');
+    if (s.used <= 0 || s.stats.thinRefunded) return false;
+    write(tx, s, uid, 'drafts', -1);
+    tx.set(db.doc(`userStats/${uid}`), { thinRefunded: true }, { merge: true });
+    return true;
   });
 }
 

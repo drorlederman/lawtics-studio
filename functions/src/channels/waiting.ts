@@ -3,7 +3,11 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import { db, FieldValue, Timestamp } from '../lib/firebase';
 import { QuotaError } from '../lib/quotas';
 import { sendQuota } from './guest';
+import { createHash } from 'node:crypto';
 import { createDraft } from '../drafting/drafts';
+import { findKeyDoc, type KeyDoc } from '../drafting/keydoc';
+import { readText } from '../drafting/sources';
+import { checkBudget, setUsageContext } from '../lib/usage';
 import { caseFor, linkByOrigin, linkRef, loadLink, patchLink, telegramSettings, type CaseKey, type ChannelOrigin, type PendingDraft } from './store';
 import { sendText } from './telegram';
 
@@ -11,21 +15,31 @@ const MAX_SOURCES = 30;
 /** מסמך שנתקע בעיבוד לא מעכב את הטיוטה יותר מזה */
 const STUCK_MS = 15 * 60_000;
 
+const HEAD_CHARS = 1500;
+/** כמה מסמכים נבדקים כדי למצוא את המסמך שעליו עונים */
+const MAX_CHECKED = 60;
+
 export interface CaseDocs {
+  /** מסמכים שיש להם טקסט. מסמך שהעיבוד שלו הסתיים בלי טקסט נחשב כזה שלא נקרא */
   ready: string[];
+  names: Record<string, string>;
+  types: Record<string, string>;
   reading: number;
   failed: number;
 }
 
 export async function caseDocs(key: CaseKey): Promise<CaseDocs> {
-  const s = await db.collection(`orgs/${key.orgId}/cases/${key.caseId}/documents`).select('status', 'uploadedAt').get();
+  const s = await db.collection(`orgs/${key.orgId}/cases/${key.caseId}/documents`).select('status', 'uploadedAt', 'textPath', 'title', 'name', 'docType').get();
   const at = (d: FirebaseFirestore.DocumentSnapshot) => (d.get('uploadedAt') as Timestamp | undefined)?.toMillis?.() ?? 0;
   const docs = [...s.docs].sort((a, b) => at(b) - at(a));
   const active = (d: FirebaseFirestore.DocumentSnapshot) => ['uploaded', 'processing'].includes(d.get('status')) && Date.now() - at(d) < STUCK_MS;
+  const read = docs.filter((d) => d.get('status') === 'ready' && d.get('textPath'));
   return {
-    ready: docs.filter((d) => d.get('status') === 'ready').map((d) => d.id),
+    ready: read.map((d) => d.id),
+    names: Object.fromEntries(read.map((d) => [d.id, String(d.get('title') || d.get('name') || 'מסמך')])),
+    types: Object.fromEntries(read.map((d) => [d.id, String(d.get('docType') ?? '')])),
     reading: docs.filter(active).length,
-    failed: docs.filter((d) => d.get('status') === 'failed').length,
+    failed: docs.filter((d) => d.get('status') === 'failed' || (d.get('status') === 'ready' && !d.get('textPath'))).length,
   };
 }
 
@@ -40,8 +54,31 @@ async function claimPending(id: string, uid: string, pendingId: string): Promise
   });
 }
 
-/** מתחיל את הטיוטה שאושרה, או מחכה אם יש מסמכים שעוד נקראים */
-export async function startDraft(id: string, pendingId: string, announceWait: boolean): Promise<void> {
+/** שמות המסמכים, לתצוגה בהודעה */
+export function listDocs(docs: CaseDocs, ids = docs.ready): string {
+  const shown = ids.slice(0, 10).map((x) => `• ${docs.names[x].slice(0, 100)}`);
+  return [...shown, ...(ids.length > 10 ? [`ועוד ${ids.length - 10}`] : [])].join('\n');
+}
+
+async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs): Promise<KeyDoc> {
+  setUsageContext({ orgId: p.orgId, uid, feature: 'detect' });
+  if (!(await checkBudget(p.orgId, uid).then(() => true, () => false))) return { missing: '' };
+  const heads = await Promise.all(
+    docs.ready.slice(0, MAX_CHECKED).map(async (x) => ({
+      id: x,
+      title: docs.names[x],
+      docType: docs.types[x],
+      head: ((await readText(`orgs/${p.orgId}/cases/${p.caseId}/generated/text/${x}.txt`).catch(() => null)) ?? '').slice(0, HEAD_CHARS),
+    })),
+  );
+  return findKeyDoc(p.instructions, heads);
+}
+
+/**
+ * מתחיל את הטיוטה שאושרה, או מחכה אם יש מסמכים שעוד נקראים.
+ * אם חסר המסמך שעליו עונים, מבקשים אותו לפני שמנצלים את המכסה. anyway: המשתמש בחר להמשיך בלעדיו.
+ */
+export async function startDraft(id: string, pendingId: string, announceWait: boolean, anyway = false): Promise<void> {
   const l = await loadLink(id);
   if (l.state !== 'ok' || l.link.pending?.id !== pendingId) return;
   const { uid, chatId, pending } = l.link;
@@ -50,7 +87,7 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     const cur = await tx.get(linkRef(id));
     // בקשה חדשה שהחליפה את זו בינתיים עוד לא אושרה
     if (!cur.exists || cur.get('uid') !== uid || cur.get('pending.id') !== pendingId) return false;
-    tx.update(cur.ref, { 'pending.waiting': true });
+    tx.update(cur.ref, { 'pending.waiting': true, ...(anyway ? { 'pending.anyway': true } : {}) });
     return true;
   });
   if (!marked) return;
@@ -59,23 +96,56 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     if (announceWait) await sendText(chatId, 'אני עדיין קורא את המסמכים ששלחת. אתחיל לכתוב מיד כשאסיים. אם זה מתעכב יותר מרבע שעה, אפשר ללחוץ "מה המצב?".');
     return;
   }
+  const go = anyway || pending.anyway === true;
+  const state = createHash('sha256').update([...docs.ready].sort().join()).digest('hex').slice(0, 16);
+  if (!go && !announceWait && pending.asked === state) return;
+  const allowed = !!(await caseFor(uid, pending));
+  // לחיצה חוזרת באותו מצב מקבלת את אותה תשובה, בלי לשלם שוב על הבדיקה
+  const again = !go && pending.asked === state && pending.missing;
+  const key: KeyDoc = again ? { missing: again } : allowed ? await keyDoc(uid, pending, docs) : { missing: '' };
+  // הבדיקה לוקחת זמן: מוודאים שוב שהגישה לתיק עדיין פעילה לפני ששולחים שמות מסמכים או מתחילים
+  const c = await caseFor(uid, pending);
+  if (c && key.missing && !go) {
+    const ask = await db.runTransaction(async (tx) => {
+      const cur = await tx.get(linkRef(id));
+      if (cur.get('uid') !== uid || cur.get('pending.id') !== pendingId || cur.get('pending.anyway')) return false;
+      if (!announceWait && cur.get('pending.asked') === state) return false;
+      tx.update(cur.ref, { 'pending.asked': state, 'pending.missing': key.missing });
+      return true;
+    });
+    if (ask) {
+      await sendText(
+        chatId,
+        [
+          `כדי לכתוב מסמך טוב חסר לי: ${key.missing}.`,
+          docs.ready.length ? `אלה המסמכים שקראתי בתיק:\n${listDocs(docs)}` : 'עוד אין בתיק מסמך שהצלחתי לקרוא.',
+          ...(docs.failed ? [`מסמכים שלא הצלחתי לקרוא: ${docs.failed}. אם הוא ביניהם, כדאי לשלוח אותו שוב.`] : []),
+          'אפשר לשלוח אותו לכאן, ואתחיל לכתוב מיד כשאקרא אותו.',
+        ].join('\n\n'),
+        [[{ text: 'להמשיך בלעדיו', data: `any:${pendingId}` }, { text: 'לבטל', data: `no:${pendingId}` }]],
+      );
+    }
+    return;
+  }
   const p = await claimPending(id, uid, pendingId);
   if (!p) return;
-  const c = await caseFor(uid, p);
   if (!c) {
     await sendText(chatId, 'אין לך יותר גישה לתיק הזה מכאן.');
     return;
   }
+  const target = key.targetId;
+  const used = [...(target ? [target] : []), ...docs.ready.filter((x) => x !== target)].slice(0, MAX_SOURCES);
   try {
     const draftId = await createDraft(
       uid,
-      { orgId: p.orgId, caseId: p.caseId, sourceDocIds: docs.ready.slice(0, MAX_SOURCES), examples: [], instructions: p.instructions, useStyle: true },
+      { orgId: p.orgId, caseId: p.caseId, sourceDocIds: used, ...(target ? { targetDocId: target } : {}), examples: [], instructions: p.instructions, useStyle: true },
       { origin: l.link.origin },
     );
     await patchLink(id, uid, {
       working: { path: `orgs/${p.orgId}/cases/${p.caseId}/drafts/${draftId}`, at: FieldValue.serverTimestamp() },
     });
     const notes = [
+      ...(used.length ? [`\nהמסמכים שאני משתמש בהם:\n${listDocs(docs, used)}`] : []),
       ...(docs.ready.length > MAX_SOURCES ? [`בתיק יש ${docs.ready.length} מסמכים. אני משתמש ב-${MAX_SOURCES} האחרונים.`] : []),
       ...(docs.failed ? [`מסמכים שלא הצלחתי לקרוא ולא ייכללו: ${docs.failed}.`] : []),
     ];

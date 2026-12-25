@@ -9,6 +9,7 @@ import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
 import { planEdits } from './agent';
+import { loadSources } from '../drafting/sources';
 import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
@@ -56,6 +57,34 @@ async function resolveSource(casePath: string, src: Source): Promise<{ path: str
   if (!d.exists || d.get('status') !== 'ready') return null;
   const name = src.kind === 'draft' ? `טיוטה: ${d.get('docType') ?? ''}` : `עריכה של ${d.get('sourceName') ?? 'מסמך'}`;
   return { path: `${casePath}/generated/${coll}/${src.id}.docx`, name };
+}
+
+const MAX_CASE_DOCS = 30;
+
+/** מסמכי התיק האחרונים, בלי המסמך שנערך. המסמך שעליו עונה הטיוטה, אם ידוע, ראשון בתקציב. */
+async function caseSources(casePath: string, src: Source) {
+  const [docs, origin] = await Promise.all([
+    db.collection(`${casePath}/documents`).where('status', '==', 'ready').select('uploadedAt').get(),
+    originOf(casePath, src),
+  ]);
+  const at = (d: FirebaseFirestore.DocumentSnapshot) => (d.get('uploadedAt') as FirebaseFirestore.Timestamp | undefined)?.toMillis?.() ?? 0;
+  const ids = [...docs.docs].sort((a, b) => at(b) - at(a)).map((d) => d.id).filter((x) => x !== origin.documentId);
+  const target = origin.targetId && ids.includes(origin.targetId) ? origin.targetId : undefined;
+  const picked = [...(target ? [target] : []), ...ids.filter((x) => x !== target)].slice(0, MAX_CASE_DOCS);
+  return (await loadSources(casePath, picked, target)).sources;
+}
+
+/** עריכה של עריכה: חוזרים אחורה עד הטיוטה או הקובץ המקורי */
+async function originOf(casePath: string, src: Source): Promise<{ documentId?: string; targetId?: string }> {
+  let cur = src;
+  for (let i = 0; i < 20 && cur.kind === 'edit'; i++) {
+    const next = (await db.doc(`${casePath}/edits/${cur.id}`).get()).get('source') as Source | undefined;
+    if (!next) return {};
+    cur = next;
+  }
+  if (cur.kind === 'document') return { documentId: cur.id };
+  if (cur.kind === 'draft') return { targetId: (await db.doc(`${casePath}/drafts/${cur.id}`).get()).get('targetDocId') };
+  return {};
 }
 
 const editInput = z.object({
@@ -150,6 +179,9 @@ export const onEditRequested = onDocumentCreated(
       const userComments = req.applyComments ? content.comments : [];
       // ביקשו לבצע הערות ואין כאלה: לא מריצים במקום זה הגהה כללית שלא ביקשו
       if (req.applyComments && !req.instructions && !userComments.some((c) => !c.system)) throw new Error('no-comments');
+      // מסמכי התיק נכנסים רק לבקשה שהמשתמש כתב בעצמו, כולל מסמכים שנוספו אחרי הטיוטה.
+      // הערות שבקובץ יכולות להיות של הצד השני, ולכן ביצוע הערות לא מקבל את חומר התיק
+      const sources = req.instructions && !req.applyComments ? await caseSources(casePath, req.source) : [];
       const plan = await planEdits(projectId(), {
         track,
         docTitle: src.name,
@@ -158,6 +190,7 @@ export const onEditRequested = onDocumentCreated(
         userComments,
         instructions: req.instructions,
         withComments: req.withComments,
+        sources,
       });
       const result = await applyEdits(
         buf,

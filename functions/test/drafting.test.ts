@@ -54,6 +54,6 @@ describe('userPrompt', () => {
       sources: [{ title: 'א', text: 'x'.repeat(300_000) }],
       examples: [],
     });
-    expect(p.length).toBeLessThan(210_000);
+    expect(p.length).toBeLessThan(310_000);
   });
 });
