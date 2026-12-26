@@ -16,7 +16,7 @@ export interface DraftInput {
   styleProfile?: string;
 }
 
-export const MAX_SOURCES = 300_000;
+export const MAX_SOURCES = 450_000;
 const MAX_EXAMPLES = 80_000;
 
 const TRACK_ROLE: Record<Track, string> = {

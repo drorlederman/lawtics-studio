@@ -51,9 +51,9 @@ describe('userPrompt', () => {
       docType: 'ערר',
       instructions: '',
       caseInfo: {},
-      sources: [{ title: 'א', text: 'x'.repeat(300_000) }],
+      sources: [{ title: 'א', text: 'x'.repeat(600_000) }],
       examples: [],
     });
-    expect(p.length).toBeLessThan(310_000);
+    expect(p.length).toBeLessThan(460_000);
   });
 });
