@@ -58,7 +58,7 @@ export interface EditInput {
 }
 
 const MAX_CHARS = 250_000;
-const MAX_SOURCES = 150_000;
+const MAX_SOURCES = 250_000;
 
 const ROLE: Record<Track, string> = {
   judicial: 'עוזר משפטי מנוסה בבית משפט בישראל',

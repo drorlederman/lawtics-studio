@@ -8,6 +8,8 @@ export interface Source {
   docType?: string;
   text: string;
   target?: boolean;
+  /** גודל הקובץ בבתים, לזיהוי קובץ שנשלח פעמיים */
+  size?: number;
 }
 export interface LoadedSources {
   sources: Source[];
@@ -37,6 +39,18 @@ export function bestText(full: string, protocol: Protocol): string {
   return kept >= letters(full) * 0.8 ? protocolForPrompt(protocol) : full;
 }
 
+/** קובץ שנשלח פעמיים תופס מקום של מסמך אחר, ולכן נשאר עותק אחד (המסומן כמרכזי, אם יש) */
+export function dedupe(sources: Source[]): Source[] {
+  const same = (a: Source, b: Source) => a.text === b.text || (!!a.size && a.size > 100_000 && a.size === b.size);
+  const out: Source[] = [];
+  for (const s of sources) {
+    const i = out.findIndex((x) => same(x, s));
+    if (i < 0) out.push(s);
+    else if (s.target) out[i] = s;
+  }
+  return out;
+}
+
 export async function loadSources(casePath: string, ids: string[], targetId?: string): Promise<LoadedSources> {
   const loaded = await Promise.all(
     ids.map(async (id): Promise<Source | null> => {
@@ -46,11 +60,11 @@ export async function loadSources(casePath: string, ids: string[], targetId?: st
       const protoPath = `${casePath}/generated/protocol/${id}.json`;
       const raw = full.trim() && d.get('protocol.path') === protoPath ? await readText(protoPath) : null;
       const text = raw ? bestText(full, JSON.parse(raw) as Protocol) : full;
-      return { id, title: String(d.get('title') || d.get('name') || 'מסמך'), docType: d.get('docType'), text, target: id === targetId };
+      return { id, title: String(d.get('title') || d.get('name') || 'מסמך'), docType: d.get('docType'), text, target: id === targetId, size: Number(d.get('size') ?? 0) };
     }),
   );
   const found = loaded.filter((s): s is Source => !!s);
-  return { sources: found.filter((s) => s.text.trim()), unread: found.filter((s) => !s.text.trim()).map((s) => s.title) };
+  return { sources: dedupe(found.filter((s) => s.text.trim())), unread: found.filter((s) => !s.text.trim()).map((s) => s.title) };
 }
 
 /**
@@ -78,7 +92,7 @@ export function shareBudget(items: Array<{ text: string; target?: boolean }>, bu
 
 const CUT = '[כאן נחתך המסמך בגלל אורכו. ההמשך לא הובא]';
 
-export function sourceBlock(tag: string, items: Array<Omit<Source, 'id'>>, budget: number): string {
+export function sourceBlock(tag: string, items: Array<Omit<Source, 'id' | 'size'>>, budget: number): string {
   const share = shareBudget(items, budget);
   return items
     .map((it, i) => {
@@ -92,7 +106,7 @@ export function sourceBlock(tag: string, items: Array<Omit<Source, 'id'>>, budge
 }
 
 /** שמות המסמכים שלא נכנסו במלואם */
-export function cutTitles(items: Array<Omit<Source, 'id'>>, budget: number): string[] {
+export function cutTitles(items: Array<Omit<Source, 'id' | 'size'>>, budget: number): string[] {
   const share = shareBudget(items, budget);
   return items.filter((it, i) => share[i] < it.text.length).map((it) => it.title);
 }
