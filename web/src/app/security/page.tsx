@@ -27,7 +27,7 @@ const POINTS: { title: string; text: string }[] = [
   },
   {
     title: 'בינה מלאכותית בלי אימון על המידע שלכם',
-    text: 'ניסוח, סיווג ועריכה נעשים במודל Claude דרך שירות ענן מסחרי, שלפי תנאיו אינו משתמש במידע לאימון מודלים. ברירת המחדל היא Google Cloud (Vertex AI) באיחוד האירופי. אם מנהל המערכת מפעיל חיבור ישיר, העיבוד נעשה אצל Anthropic בארצות הברית. הסריקה (OCR) נעשית ב-Google Document AI באיחוד האירופי.',
+    text: 'ניסוח, סיווג ועריכה נעשים במודל Claude דרך שירות ענן מסחרי, שלפי תנאיו אינו משתמש במידע לאימון מודלים. ברירת המחדל היא Google Cloud (Vertex AI) באיחוד האירופי. אם מנהל המערכת מפעיל חיבור ישיר, העיבוד נעשה אצל Anthropic בארצות הברית. בניסוח ובעריכה עם Claude Opus 5.6, הטקסט והתשובה נשמרים אצל הספק עד 30 יום לצורכי בטיחות, וגם ל-Anthropic יש גישה אליהם. הסריקה (OCR) נעשית ב-Google Document AI באיחוד האירופי.',
   },
   {
     title: 'מפתחות וסודות',
@@ -41,7 +41,7 @@ const POINTS: { title: string; text: string }[] = [
 
 export default function SecurityPage() {
   return (
-    <LegalPage title="אבטחה ודיסקרטיות" updated="21 בדצמבר 2026">
+    <LegalPage title="אבטחה ודיסקרטיות" updated="27 בדצמבר 2026">
       <p className="legal-lead">
         מי שעובד עם חומר משפטי צריך לדעת שגם המידע וגם עצם השימוש נשארים חסויים. כך Lawtics Studio בנויה:
       </p>

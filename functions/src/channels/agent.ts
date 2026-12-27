@@ -812,7 +812,7 @@ const NOTHING_TO_FIX = 'אין לי כרגע קובץ פתוח לתיקון בת
 /** בקשה אחת בכל פעם: תיקון שנשלח באמצע תיקון היה חל על הגרסה הישנה */
 async function busy(link: Link): Promise<boolean> {
   const w = link.working;
-  if (!w || Date.now() - w.at.toMillis() > 15 * 60_000) return false;
+  if (!w || Date.now() - w.at.toMillis() > 20 * 60_000) return false;
   const status = (await db.doc(w.path).get()).get('status');
   if (status !== 'queued' && status !== 'processing') return false;
   await sendText(link.chatId, 'אני עדיין עובד על הבקשה הקודמת. כשהקובץ יגיע, אפשר לבקש את הדבר הבא.');

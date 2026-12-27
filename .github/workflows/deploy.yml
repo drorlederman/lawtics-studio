@@ -61,7 +61,8 @@ jobs:
           VERTEX_REGION=${{ vars.VERTEX_REGION || 'eu' }}
           CLASSIFY_MODEL=${{ vars.CLASSIFY_MODEL || 'claude-haiku-5-5' }}
           REDACT_MODEL=${{ vars.REDACT_MODEL || 'claude-opus-5-5' }}
-          DRAFT_MODEL=${{ vars.DRAFT_MODEL || 'claude-opus-5-5' }}
+          DRAFT_MODEL=${{ vars.DRAFT_MODEL || 'claude-opus-5-6' }}
+          FALLBACK_MODEL=${{ vars.FALLBACK_MODEL || 'claude-opus-5-5' }}
           EMBED_MODEL=${{ vars.EMBED_MODEL || 'text-multilingual-embedding-002' }}
           EMBED_REGION=${{ vars.EMBED_REGION || 'europe-west4' }}
           MAIL_FROM=${{ vars.MAIL_FROM || 'Lawtics Studio <info@lawtics.co.il>' }}

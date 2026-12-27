@@ -240,7 +240,7 @@ function NewDraft({ c, onDone }: { c: CaseDoc; onDone: () => void }) {
             : 'ממתין לסיום קריאת המסמכים שצורפו (בדרך כלל פחות מדקה)…'}
         </p>
       )}
-      <p className="muted small">הניסוח לוקח בדרך כלל דקה עד חמש דקות. אפשר לסגור את הדף בינתיים.</p>
+      <p className="muted small">אחרי הכתיבה המערכת בודקת את הטיוטה מול המסמכים ומתקנת אותה. זה לוקח כמה דקות, ואפשר לסגור את הדף בינתיים.</p>
     </form>
   );
 }
@@ -283,7 +283,7 @@ export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () =
                   {d.docType && <span className="doc-type">{d.docType}</span>}
                   {d.createdAt && <span>{d.createdAt.toDate().toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</span>}
                   <span className={`status status-${d.status === 'processing' || d.status === 'queued' ? 'processing' : d.status}`}>
-                    {DRAFT_STATUS[d.status]}
+                    {d.status === 'processing' && d.stage ? 'בביקורת…' : DRAFT_STATUS[d.status]}
                   </span>
                 </div>
                 {d.status === 'failed' && <p className="error-text small">{DRAFT_ERRORS[d.processingError ?? 'failed'] ?? DRAFT_ERRORS.failed}</p>}
@@ -339,6 +339,23 @@ export function Drafting({ c, onCaseLaw, onEdit }: { c: CaseDoc; onCaseLaw: () =
                   <li key={i}>{x}</li>
                 ))}
               </ul>
+            </div>
+          )}
+          {current.review && (
+            <div className={current.review.done ? 'card' : 'card warn'}>
+              <h3>סבב ביקורת</h3>
+              {!current.review.done && <p>הביקורת לא הושלמה, והטיוטה מוצגת כפי שנכתבה. כדאי לבדוק אותה ביתר זהירות.</p>}
+              {current.review.done && !current.review.changes.length && <p>הטיוטה נבדקה מול המסמכים, ולא נמצא מה לתקן.</p>}
+              {current.review.changes.length > 0 && (
+                <>
+                  <p>הטיוטה נבדקה מול המסמכים, ותוקנו בה:</p>
+                  <ul>
+                    {current.review.changes.map((x, i) => (
+                      <li key={i}>{x}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
           )}
           {current.draft.citations.length > 0 && (

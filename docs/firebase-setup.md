@@ -84,7 +84,17 @@ for R in run.invoker eventarc.eventReceiver documentai.editor aiplatform.user; d
 done
 ```
 
-בנוסף, ב-Vertex AI Model Garden מפעילים את Claude Haiku 5.5 ואת Claude Opus 5.5.
+בנוסף, ב-Vertex AI Model Garden מפעילים את Claude Haiku 5.5, את Claude Opus 5.5 ואת Claude Opus 5.6.
+
+### הפעלת Claude Opus 5.6 (ניסוח, עריכה וניתוח סגנון)
+
+Google מחזירה 403 (`requires data sharing`) עד שמפעילים בפרויקט שיתוף נתונים. המשמעות: הטקסט שנשלח למודל והתשובות נשמרים 30 יום, ול-Anthropic יש גישה אליהם. עד ההפעלה המערכת ממשיכה לכתוב עם Opus 5.5 (`FALLBACK_MODEL`), וביומן נרשם `draft model is not enabled, falling back`.
+
+1. ב-Model Garden מאשרים את Advanced AI Safety Addendum לפרויקט.
+2. ב[כרטיס המודל](https://console.cloud.google.com/agent-platform/publishers/anthropic/model-garden/claude-opus-5-6) לוחצים Enable ומאשרים את התנאים.
+3. שולחים `setPublisherModelConfig` עבור `claude-opus-5-6` במיקום `eu`, עם `publisherModelConfig.dataSharingEnabledProvider` = `ANTHROPIC` ו-`updateMask` = `dataSharingEnabledProvider` ([התיעוד](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed)).
+
+כדי להישאר עם Opus 5.5 בכוונה, מגדירים ב-GitHub את המשתנה `DRAFT_MODEL` לערך `claude-opus-5-5`. ההשחרה לספרייה הכללית (`REDACT_MODEL`) נשארת עם Opus 5.5.
 
 ## ניקוי מונים של יומן הפעולות (TTL)
 

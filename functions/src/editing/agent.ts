@@ -1,7 +1,8 @@
 import { claude } from '../lib/claude';
 import { z } from 'zod/v4';
-import { DRAFT_MODEL, isEmulator } from '../config';
+import { isEmulator } from '../config';
 import { generate } from '../lib/generate';
+import { withDraftModel } from '../lib/models';
 import type { Track } from '../lib/roles';
 import type { ExistingComment } from './comments';
 import { sourceBlock, type Source } from '../drafting/sources';
@@ -135,7 +136,8 @@ function emulatorPlan(i: EditInput): EditPlan {
 
 export async function planEdits(projectId: string, input: EditInput): Promise<EditPlan> {
   if (isEmulator()) return emulatorPlan(input);
-  const plan = await generate(await claude(), { model: DRAFT_MODEL.value(), system: editSystemPrompt(input), prompt: editUserPrompt(input), schema: editPlanSchema });
+  const client = await claude();
+  const plan = await withDraftModel((model) => generate(client, { model, system: editSystemPrompt(input), prompt: editUserPrompt(input), schema: editPlanSchema }));
   if (!input.withComments) plan.comments = [];
   // רק הערות משתמש שבאמת נשלחו למודל יכולות להיסגר
   const allowed = new Set((input.userComments ?? []).filter((c) => !c.system).map((c) => c.id));

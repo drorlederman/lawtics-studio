@@ -20,7 +20,7 @@ export {
   withdrawGlobalSubmission,
   reviewGlobalSubmission,
 } from './documents/library';
-export { requestDraft, onDraftRequested, onDraftDeleted } from './drafting/drafts';
+export { requestDraft, onDraftRequested, onDraftWritten, onDraftDeleted } from './drafting/drafts';
 export { setOrgTemplate, previewOrgTemplate } from './drafting/template';
 export { suggestDocType } from './drafting/detect';
 export { buildStyleProfile, onStyleSampleCreated, onStyleSampleDeleted } from './drafting/style';

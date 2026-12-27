@@ -66,6 +66,17 @@ export function thinNote(d: Record<string, unknown>): string {
   return `שימו לב: חסר בטיוטה הזו הרבה תוכן${d.refunded ? ', ולכן לא ספרתי אותה' : ''}. כדאי לשלוח את המסמכים החסרים או לפרט יותר, ואז לבקש ${d.refunded ? 'מסמך חדש' : 'להשלים אותה'}.`;
 }
 
+/** מה קרה בסבב הביקורת. ריק בטיוטות שנכתבו לפני שהיה כזה. */
+export function reviewNote(d: Record<string, unknown>): string {
+  const r = d.review as { done: boolean; changes: string[] } | undefined;
+  if (!r) return '';
+  if (!r.done) return 'לא הספקתי לעבור על הטיוטה פעם שנייה, ולכן כדאי לבדוק אותה ביתר זהירות.';
+  if (!r.changes.length) return 'עברתי על הטיוטה פעם שנייה מול המסמכים, ולא מצאתי מה לתקן.';
+  const shown = r.changes.slice(0, 6).map((x) => `• ${x.slice(0, 200)}`);
+  if (r.changes.length > shown.length) shown.push(`• ועוד ${r.changes.length - shown.length}`);
+  return `עברתי על הטיוטה פעם שנייה מול המסמכים, ותיקנתי:\n${shown.join('\n')}`;
+}
+
 /** דברים שכדאי לבדוק בטיוטה, בהודעה נפרדת */
 export function openPoints(d: Record<string, unknown>): string {
   const draft = (d.draft ?? {}) as { openIssues?: string[]; citations?: unknown[] };
@@ -133,7 +144,7 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
       await sendText(chatId, 'הקובץ מוכן, אבל השליחה לכאן נכשלה.', [[{ text: 'לשלוח שוב', data: `re:${id}` }]]);
       return;
     }
-    for (const note of [usedNotes(data), kind === 'draft' ? [thinNote(data), openPoints(data)].filter(Boolean).join('\n\n') : '']) {
+    for (const note of [usedNotes(data), kind === 'draft' ? [thinNote(data), reviewNote(data), openPoints(data)].filter(Boolean).join('\n\n') : '']) {
       if (note && (await allowed())) await sendText(chatId, note);
     }
     if (isGuest(uid)) {

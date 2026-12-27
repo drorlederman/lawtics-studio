@@ -7,14 +7,27 @@ const party = z.object({
   details: z.array(z.string()).describe('שורות נוספות: "באמצעות ...", ב"כ, כתובת להמצאה, טלפון'),
 });
 
+export const captionSchema = z.object({
+  court: z.string().describe('הערכאה, למשל "בית המשפט המחוזי בתל אביב-יפו"'),
+  caseNumber: z.string().describe('מספר ההליך, או מחרוזת ריקה'),
+  extraLines: z.array(z.string()).describe('שורות זיהוי נוספות (למשל מספר פל"א ותחנה), יכול להיות ריק'),
+  sideA: z.array(party),
+  sideB: z.array(party),
+});
+
+export const signatureSchema = z.object({
+  name: z.string(),
+  title: z.string().describe('תואר ודרגה, למשל "עו"ד" או "רפ"ק ... - עו"ד"'),
+  role: z.string().describe('התפקיד, למשל "ב"כ העוררת"'),
+});
+
+export const citationSchema = z.object({
+  citation: z.string().describe('ההפניה כפי שהיא מופיעה במסמך'),
+  kind: z.enum(['law', 'case', 'other']),
+});
+
 export const draftSchema = z.object({
-  caption: z.object({
-    court: z.string().describe('הערכאה, למשל "בית המשפט המחוזי בתל אביב-יפו"'),
-    caseNumber: z.string().describe('מספר ההליך, או מחרוזת ריקה'),
-    extraLines: z.array(z.string()).describe('שורות זיהוי נוספות (למשל מספר פל"א ותחנה), יכול להיות ריק'),
-    sideA: z.array(party),
-    sideB: z.array(party),
-  }),
+  caption: captionSchema,
   title: z.string().describe('כותרת המסמך, כולל סעיף החוק כשרלוונטי'),
   intro: z.array(z.string()).describe('פסקאות פתיחה לא ממוספרות (פנייה לבית המשפט, הסעד המבוקש בקצרה)'),
   sections: z
@@ -25,19 +38,8 @@ export const draftSchema = z.object({
       }),
     )
     .describe('פרקי גוף המסמך'),
-  signature: z.object({
-    name: z.string(),
-    title: z.string().describe('תואר ודרגה, למשל "עו"ד" או "רפ"ק ... - עו"ד"'),
-    role: z.string().describe('התפקיד, למשל "ב"כ העוררת"'),
-  }),
-  citations: z
-    .array(
-      z.object({
-        citation: z.string().describe('ההפניה כפי שהיא מופיעה במסמך'),
-        kind: z.enum(['law', 'case', 'other']),
-      }),
-    )
-    .describe('כל ההפניות לחקיקה ולפסיקה שבמסמך, לבדיקת מקורות'),
+  signature: signatureSchema,
+  citations: z.array(citationSchema).describe('כל ההפניות לחקיקה ולפסיקה שבמסמך, לבדיקת מקורות'),
   openIssues: z.array(z.string()).describe('פרטים חסרים או הנחות שהמשתמש צריך לבדוק'),
 });
 

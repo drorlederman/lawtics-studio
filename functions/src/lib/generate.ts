@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { logger } from 'firebase-functions/v2';
 import type { z } from 'zod/v4';
+import { MODEL_BLOCKED, modelBlocked } from './models';
 import { trackModelUsage } from './usage';
 
 /**
@@ -25,6 +26,7 @@ export class GenerateError extends Error {
 function toError(err: unknown): GenerateError {
   if (err instanceof GenerateError) return err;
   const status = (err as { status?: number }).status;
+  if (modelBlocked(err)) return new GenerateError('failed', MODEL_BLOCKED);
   if (status === 429) return new GenerateError('model-quota', 'http-429');
   if (status === 413 || (status === 400 && /too long|maximum context/i.test(String(err)))) return new GenerateError('too-long', `input-${status}`);
   if (status) return new GenerateError('failed', `http-${status}`);
@@ -33,9 +35,18 @@ function toError(err: unknown): GenerateError {
 
 const retryable = (e: GenerateError) => e.kind === 'connection' || e.kind === 'bad-output' || /^http-5/.test(e.kind);
 
+interface GenerateInput<T> {
+  model: string;
+  system: string;
+  /** חומר שחוזר זהה בקריאה הבאה: נשמר במטמון, והקריאה הבאה משלמת עליו מעט */
+  shared?: string;
+  prompt: string;
+  schema: T;
+}
+
 export async function generate<T extends z.ZodType>(
   client: Pick<Anthropic, 'messages'>,
-  input: { model: string; system: string; prompt: string; schema: T },
+  input: GenerateInput<T>,
   budgetMs = BUDGET_MS,
 ): Promise<z.infer<T>> {
   const started = Date.now();
@@ -56,7 +67,7 @@ export async function generate<T extends z.ZodType>(
 
 async function once<T extends z.ZodType>(
   client: Pick<Anthropic, 'messages'>,
-  input: { model: string; system: string; prompt: string; schema: T },
+  input: GenerateInput<T>,
   format: { type: 'json_schema'; schema: Record<string, unknown> },
   leftMs: number,
 ): Promise<z.infer<T>> {
@@ -66,7 +77,17 @@ async function once<T extends z.ZodType>(
     max_tokens: 64_000,
     system: input.system,
     output_config: { effort: 'medium', format },
-    messages: [{ role: 'user', content: input.prompt }],
+    messages: [
+      {
+        role: 'user',
+        content: input.shared
+          ? [
+              { type: 'text', text: input.shared, cache_control: { type: 'ephemeral' } },
+              { type: 'text', text: input.prompt },
+            ]
+          : input.prompt,
+      },
+    ],
   });
   let expired = false;
   const timer = setTimeout(() => {
@@ -87,6 +108,8 @@ async function once<T extends z.ZodType>(
   if (msg.stop_reason === 'refusal') throw new GenerateError('refused', 'refusal');
   if (msg.stop_reason === 'max_tokens') throw new GenerateError('too-long', 'max-tokens');
   if (msg.stop_reason === 'model_context_window_exceeded') throw new GenerateError('too-long', 'context-window');
+  // Opus 5.6: הפלט לא התאים למבנה ועלול להיות קטוע. שליחה חוזרת יכולה להצליח. הערך עוד לא בטיפוסים של ה-SDK
+  if ((msg.stop_reason as string) === 'schema_enforcement_failed') throw new GenerateError('failed', 'bad-output');
   const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
   try {
     return input.schema.parse(JSON.parse(text));

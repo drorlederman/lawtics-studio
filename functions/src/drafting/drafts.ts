@@ -1,4 +1,4 @@
-import { onDocumentCreated, onDocumentDeleted } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentDeleted, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { getStorage } from 'firebase-admin/storage';
@@ -8,7 +8,8 @@ import { db, FieldValue } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
-import { isThin, MAX_SOURCES, writeDraft, type DraftInput } from './agent';
+import { isThin, MAX_SOURCES, reviewDraft, writeDraft, type DraftInput } from './agent';
+import type { Draft } from './schema';
 import { buildDocx } from './docx';
 import { getOrgTemplate } from './template';
 import { citationKey } from './citations';
@@ -132,60 +133,140 @@ async function loadExamples(orgId: string, uid: string, refs: DraftRequest['exam
   return out.filter((e) => e.text.trim());
 }
 
+interface Keys {
+  orgId: string;
+  caseId: string;
+  draftId: string;
+}
+const casePathOf = (k: Keys) => `orgs/${k.orgId}/cases/${k.caseId}`;
+
+/** ההרשאה נבדקת שוב לפני כל שלב: ייתכן שהגישה הוסרה מאז הבקשה. מחזיר את פרטי התיק. */
+async function authorize(k: Keys, uid: string): Promise<FirebaseFirestore.DocumentData> {
+  const [member, access, caseSnap] = await Promise.all([
+    getMember(k.orgId, uid),
+    db.doc(`${casePathOf(k)}/access/${uid}`).get(),
+    db.doc(casePathOf(k)).get(),
+  ]);
+  if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
+  return caseSnap.data() ?? {};
+}
+
+/** החומר לכתיבה ולביקורת. נבנה באותו אופן בשני השלבים, כדי שהשני יקרא אותו מהמטמון. */
+async function gather(k: Keys, req: DraftRequest, c: FirebaseFirestore.DocumentData) {
+  const loaded = await loadSources(casePathOf(k), req.sourceDocIds, req.targetDocId);
+  // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
+  let styleProfile: string | undefined;
+  if (req.useStyle !== false) {
+    const sp = await db.doc(`users/${req.createdBy}/styleProfile/current`).get();
+    if (sp.exists) styleProfile = profileToPrompt(sp.data() as StyleProfile);
+  }
+  const input: DraftInput = {
+    styleProfile,
+    track: req.track,
+    docType: req.docType,
+    instructions: req.instructions,
+    caseInfo: {
+      title: c.title,
+      caseNumber: c.caseNumber,
+      court: c.court,
+      judge: c.judge,
+      field: c.field,
+      parties: c.parties,
+    },
+    sources: loaded.sources,
+    examples: await loadExamples(k.orgId, req.createdBy, req.examples),
+  };
+  return { loaded, input };
+}
+
+async function failDraft(k: Keys, uid: string, err: unknown) {
+  const msg = String(err);
+  logger.error('drafting failed', { ...k, err: msg });
+  const code = err instanceof BudgetError ? 'budget' : err instanceof GenerateError ? err.code : msg.includes('sources-unread') ? 'sources-unread' : 'failed';
+  await db
+    .doc(`${casePathOf(k)}/drafts/${k.draftId}`)
+    .update({ status: 'failed', stage: FieldValue.delete(), processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
+    .catch(() => undefined);
+  await reportFailure('draft', { orgId: k.orgId, caseId: k.caseId, uid, id: k.draftId, code, err });
+  await refundUnit(k.orgId, uid, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
+  await deliverResult('draft', { orgId: k.orgId, caseId: k.caseId }, k.draftId);
+}
+
+/**
+ * שלב הכתיבה. בסופו הטיוטה נשמרת וממתינה לביקורת (onDraftWritten), שרצה בהפעלה נפרדת:
+ * כל הפעלה מוגבלת ל-9 דקות, וכתיבה ארוכה לא הייתה משאירה לביקורת זמן.
+ */
 export const onDraftRequested = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/drafts/{draftId}' },
   async (event) => {
-    const { orgId, caseId, draftId } = event.params;
-    const casePath = `orgs/${orgId}/cases/${caseId}`;
-    const ref = db.doc(`${casePath}/drafts/${draftId}`);
+    const k: Keys = event.params;
+    const ref = db.doc(`${casePathOf(k)}/drafts/${k.draftId}`);
     const req = await claim<DraftRequest>(ref);
     if (!req) return;
-    setUsageContext({ orgId, uid: req.createdBy, feature: 'draft' });
+    setUsageContext({ orgId: k.orgId, uid: req.createdBy, feature: 'draft' });
     try {
-      await checkBudget(orgId, req.createdBy);
-      // הרשאה נבדקת שוב: ייתכן שהגישה הוסרה מאז הבקשה
-      const [member, access, caseSnap] = await Promise.all([
-        getMember(orgId, req.createdBy),
-        db.doc(`${casePath}/access/${req.createdBy}`).get(),
-        db.doc(casePath).get(),
-      ]);
-      if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
-      const c = caseSnap.data() ?? {};
-
-      const loaded = await loadSources(casePath, req.sourceDocIds, req.targetDocId);
+      await checkBudget(k.orgId, req.createdBy);
+      const c = await authorize(k, req.createdBy);
+      // סוג המסמך לא נבחר: מזהים אותו מההנחיות ושומרים ברשומה כדי שיוצג ברשימה
+      if (!req.docType) {
+        req.docType = (await detectDocType(req.instructions, req.track)).docType || 'מסמך משפטי';
+        await ref.update({ docType: req.docType, docTypeDetected: true });
+      }
+      const { loaded, input } = await gather(k, req, c);
       const { sources, unread } = loaded;
       if (!sources.length && unread.length) throw new Error('sources-unread');
 
-      // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
-      let styleProfile: string | undefined;
-      if (req.useStyle !== false) {
-        const sp = await db.doc(`users/${req.createdBy}/styleProfile/current`).get();
-        if (sp.exists) styleProfile = profileToPrompt(sp.data() as StyleProfile);
-      }
-
-      // סוג המסמך לא נבחר: מזהים אותו מההנחיות ושומרים ברשומה כדי שיוצג ברשימה
-      let docType = req.docType;
-      if (!docType) {
-        docType = (await detectDocType(req.instructions, req.track)).docType || 'מסמך משפטי';
-        await ref.update({ docType, docTypeDetected: true });
-      }
-
-      const draft = await writeDraft(projectId(), {
-        styleProfile,
-        track: req.track,
-        docType,
-        instructions: req.instructions,
-        caseInfo: {
-          title: c.title,
-          caseNumber: c.caseNumber,
-          court: c.court,
-          judge: c.judge,
-          field: c.field,
-          parties: c.parties,
-        },
-        sources,
-        examples: await loadExamples(orgId, req.createdBy, req.examples),
+      const draft = await writeDraft(projectId(), input);
+      // מספרים בלבד, בלי תוכן: כדי שאפשר יהיה להבין מהיומן למה טיוטה יצאה דלה
+      logger.info('draft written', { ...k, sources: sources.length, unread: unread.length, chars: sources.reduce((n, s) => n + s.text.length, 0), target: sources.some((s) => s.target), thin: isThin(draft) });
+      // הטיוטה נמחקה בזמן הניסוח: לא כותבים כלום
+      if (!(await ref.get()).exists) return;
+      await ref.update({
+        stage: 'review-queued',
+        draft,
+        ...sourceRecord(loaded, MAX_SOURCES),
+        sourcesUsed: sources.length,
+        processingStartedAt: FieldValue.serverTimestamp(),
       });
+    } catch (err) {
+      await failDraft(k, req.createdBy, err);
+    }
+  },
+);
+
+/** לוקח את הטיוטה לביקורת פעם אחת בלבד, גם אם הטריגר נשלח פעמיים */
+async function claimReview(ref: FirebaseFirestore.DocumentReference) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.get('status') !== 'processing' || snap.get('stage') !== 'review-queued') return null;
+    tx.update(ref, { stage: 'review', processingStartedAt: FieldValue.serverTimestamp() });
+    return snap.data() as DraftRequest & { draft: Draft };
+  });
+}
+
+/** שלב הביקורת והמסירה. ביקורת שנכשלה לא מפילה את הטיוטה: היא נמסרת כפי שנכתבה, עם הערה. */
+export const onDraftWritten = onDocumentUpdated(
+  { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/drafts/{draftId}' },
+  async (event) => {
+    if (event.data?.after.get('stage') !== 'review-queued') return;
+    const k: Keys = event.params;
+    const { orgId, caseId, draftId } = k;
+    const casePath = casePathOf(k);
+    const ref = db.doc(`${casePath}/drafts/${draftId}`);
+    const req = await claimReview(ref);
+    if (!req) return;
+    setUsageContext({ orgId, uid: req.createdBy, feature: 'draft' });
+    try {
+      const c = await authorize(k, req.createdBy);
+      let draft = req.draft;
+      let review: { done: boolean; changes: string[] } = { done: false, changes: [] };
+      try {
+        const reviewed = await reviewDraft((await gather(k, req, c)).input, draft);
+        draft = reviewed.draft;
+        review = { done: true, changes: reviewed.changes };
+      } catch (err) {
+        logger.warn('draft review failed, delivering as written', { ...k, err: errorDetail(err) });
+      }
       const docxPath = `${casePath}/generated/drafts/${draftId}.docx`;
       await getStorage()
         .bucket()
@@ -194,7 +275,7 @@ export const onDraftRequested = onDocumentCreated(
           contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           resumable: false,
         });
-      // הטיוטה נמחקה בזמן הניסוח: לא כותבים כלום
+      // הטיוטה נמחקה בזמן הביקורת: לא כותבים כלום
       if (!(await ref.get()).exists) {
         await getStorage().bucket().file(docxPath).delete({ ignoreNotFound: true });
         return;
@@ -221,29 +302,22 @@ export const onDraftRequested = onDocumentCreated(
         });
       }
       const thin = isThin(draft);
-      // מספרים בלבד, בלי תוכן: כדי שאפשר יהיה להבין מהיומן למה טיוטה יצאה דלה
-      logger.info('draft written', { orgId, caseId, draftId, sources: sources.length, unread: unread.length, chars: sources.reduce((n, s) => n + s.text.length, 0), target: sources.some((s) => s.target), thin });
+      logger.info('draft reviewed', { ...k, done: review.done, changes: review.changes.length, thin });
       const refunded = thin && (await refundThinDraft(orgId, req.createdBy).catch(() => false));
       await ref.update({
         status: 'ready',
+        stage: FieldValue.delete(),
         thin,
         refunded,
-        ...sourceRecord(loaded, MAX_SOURCES),
+        review,
         draft,
         docxPath,
-        sourcesUsed: sources.length,
         completedAt: FieldValue.serverTimestamp(),
         processingStartedAt: FieldValue.delete(),
       });
     } catch (err) {
-      const msg = String(err);
-      logger.error('drafting failed', { orgId, caseId, draftId, err: msg });
-      const code = err instanceof BudgetError ? 'budget' : err instanceof GenerateError ? err.code : msg.includes('sources-unread') ? 'sources-unread' : 'failed';
-      await ref
-        .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
-        .catch(() => undefined);
-      await reportFailure('draft', { orgId, caseId, uid: req.createdBy, id: draftId, code, err });
-      await refundUnit(orgId, req.createdBy, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
+      await failDraft(k, req.createdBy, err);
+      return;
     }
     await deliverResult('draft', { orgId, caseId }, draftId);
   },
