@@ -41,7 +41,7 @@ describe('settings', () => {
 
 it('guest terms disclose what is seen and kept, and never mention a price', () => {
   const t = GUEST_TERMS(1, 3);
-  for (const s of ['לא ייעוץ משפטי', 'נתוני שימוש', '/delete', '30 יום', 'נשמרים גם אצלה']) expect(t).toContain(s);
+  for (const s of ['לא ייעוץ משפטי', 'נתוני שימוש', 'מחיקת כל המסמכים', '30 יום', 'נשמרים גם אצלה']) expect(t).toContain(s);
   expect(t).not.toMatch(/תשלום|מחיר|₪|לשלם/);
 });
 

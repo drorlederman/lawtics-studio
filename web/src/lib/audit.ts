@@ -47,6 +47,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   'case.viewed': 'צפייה בתיק',
   'case.searched': 'חיפוש בתיק',
   'document.uploaded': 'העלאת מסמך',
+  'document.copied': 'הוספת מסמכים מתיק אחר',
   'document.downloaded': 'הורדת מסמך',
   'draft.requested': 'בקשת טיוטה',
   'draft.viewed': 'צפייה בטיוטה',
@@ -70,7 +71,7 @@ export const AUDIT_LABELS: Record<string, string> = {
 export const AUDIT_GROUPS: Record<string, string[]> = {
   'הרשאות ומשתמשים': ['org.created', 'org.updated', 'guest.claimed', 'member.invited', 'member.joined', 'member.roleChanged', 'member.suspended', 'member.reactivated', 'invite.revoked', 'case.shared', 'case.unshared', 'case.messaging', 'channel.linked', 'channel.unlinked', 'channel.termsAccepted'],
   'צפייה והורדה': ['case.viewed', 'case.searched', 'document.downloaded', 'draft.viewed', 'draft.downloaded', 'edit.downloaded', 'booklet.downloaded', 'protocol.viewed', 'draft.sent', 'edit.sent'],
-  'יצירה': ['case.created', 'document.uploaded', 'draft.requested', 'edit.requested', 'booklet.created', 'library.contributed'],
+  'יצירה': ['case.created', 'document.uploaded', 'document.copied', 'draft.requested', 'edit.requested', 'booklet.created', 'library.contributed'],
 };
 
 const PAGE = 100;

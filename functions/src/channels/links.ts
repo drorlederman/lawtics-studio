@@ -73,8 +73,11 @@ export const adminSetTelegram = onCall(callOpts(), async (req) => {
       await api('setMyCommands', {
         commands: [
           { command: 'new', description: 'מסמך חדש' },
+          { command: 'fix', description: 'תיקון מסמך' },
           { command: 'docs', description: 'המסמכים שלי' },
+          { command: 'copy', description: 'הוספת מסמכים מתיק אחר' },
           { command: 'cases', description: 'החלפת תיק' },
+          { command: 'newcase', description: 'תיק חדש' },
           { command: 'status', description: 'מה המצב?' },
           { command: 'help', description: 'איך זה עובד' },
           { command: 'human', description: 'נציג' },

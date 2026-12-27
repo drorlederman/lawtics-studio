@@ -595,6 +595,55 @@ console.log('טלגרם');
   await say(ANON, 'אילו מסמכים יש לך?');
   const docsMsg = await until(has('ישמשו לכתיבה (2)'), 'רשימת המסמכים');
   assert.ok(docsMsg.text.includes('עמדה.txt') && docsMsg.text.includes('סודי-ביותר.txt') && docsMsg.text.includes('בקובץ האחרון'));
+
+  // תיק חדש והוספת כל המסמכים אליו, הכול במילים ובכפתורים
+  await say(ANON, 'תפתח תיק חדש בשם נעמת');
+  const opened = await until(has('פתחתי תיק: נעמת'), 'תיק חדש במילים');
+  assert.equal(opened.buttons[0].callback_data, 'm:copy');
+  const newCaseId = (await guestLink.get()).get('current.caseId');
+  const oldPath = `orgs/${g1.guestOrg}/cases/${g1.current.caseId}`;
+  const newPath = `orgs/${g1.guestOrg}/cases/${newCaseId}`;
+  const usedBefore = (await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.documents');
+  await say(ANON, 'תעביר את כל המסמכים לתיק נעמת');
+  const offer = await until(has('להוסיף לתיק "נעמת"'), 'אישור לפני הוספה');
+  assert.ok(offer.text.includes('2 מסמכים') && offer.text.includes('התיק שלי'));
+  await press(ANON, `cs:${newCaseId}:${caseId}`);
+  await until(has('אין לך גישה'), 'אי אפשר למשוך מסמכים מתיק של משרד');
+  const add = offer.buttons.find((b) => b.callback_data.startsWith('cg:')).callback_data;
+  await guestLink.update({ 'copy.at': new Date(Date.now() - 31 * 60_000) });
+  await press(ANON, add);
+  await until(has('כבר לא פעיל'), 'אישור ישן לא מעתיק');
+  await guestLink.update({ 'copy.at': new Date() });
+  await call('adminSetUserLimits', { uid: g1.uid, drafts: null, edits: null, documents: null, monthlyUsd: null, blocked: true }, adminToken);
+  await press(ANON, add);
+  await until(has('הושהה'), 'משתמש מושהה לא מעתיק');
+  await call('adminSetUserLimits', { uid: g1.uid, drafts: null, edits: null, documents: null, monthlyUsd: null, blocked: false }, adminToken);
+  await press(ANON, add);
+  await until(has('הוספתי 2 מסמכים'), 'הוספת המסמכים');
+  await press(ANON, add);
+  await until(has('כבר נמצאים'), 'לחיצה חוזרת לא יוצרת עותקים');
+  const copies = (await fdb.collection(`${newPath}/documents`).get()).docs;
+  assert.equal(copies.length, 2);
+  const copyLog = (await fdb.collection(`orgs/${g1.guestOrg}/audit`).where('action', '==', 'document.copied').get()).docs.map((d) => d.get('details.targetId'));
+  assert.deepEqual(copyLog.sort(), copies.map((d) => d.id).sort(), 'כל עותק נרשם ביומן');
+  assert.equal((await fdb.collection(`${oldPath}/documents`).get()).size, 2, 'המקור לא השתנה');
+  for (const d of copies) {
+    assert.ok(d.get('status') === 'ready' && d.get('storagePath').startsWith(`${newPath}/documents/${d.id}-`) && !JSON.stringify(d.data()).includes(g1.current.caseId));
+    for (const p of [d.get('storagePath'), d.get('textPath')]) assert.ok((await getStorage().bucket().file(p).exists())[0], p);
+    const chunks = await fdb.collection(`${newPath}/chunks`).where('docId', '==', d.id).get();
+    assert.ok(chunks.size > 0 && chunks.size === d.get('indexedChunks'));
+  }
+  assert.equal((await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.documents'), usedBefore, 'הוספה מתיק אחר לא מנצלת מכסה');
+  await say(ANON, 'המסמכים שלי');
+  const both = await until(has('ישמשו לכתיבה (2)'), 'המסמכים בתיק החדש');
+  assert.ok(both.text.includes('תיק: נעמת') && both.data.reply_markup.keyboard.flat().some((b) => b.text === 'הוספה מתיק אחר'));
+  await say(ANON, 'עוד אפשרויות');
+  assert.ok((await until(has('מה עוד אפשר'), 'תפריט נוסף')).buttons.some((b) => b.callback_data === 'm:delete'));
+  await say(ANON, 'תעבור לתיק שלי');
+  await until(has('עובדים על התיק: התיק שלי'), 'החלפת תיק במילים');
+  await say(ANON, 'תיקון מסמך');
+  await until(has('אין לי כרגע קובץ פתוח'), 'אין מה לתקן אחרי החלפת תיק');
+  console.log('  ✓ תיק חדש, הוספת מסמכים מתיק אחר והחלפת תיק, במילים ובכפתורים');
   await fdb.doc(`userStats/${g1.uid}`).update({ 'trial.drafts': 0, 'trial.documents': 1 });
 
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');

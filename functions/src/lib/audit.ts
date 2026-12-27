@@ -19,6 +19,7 @@ export type AuditAction =
   | 'case.viewed'
   | 'case.searched'
   | 'document.uploaded'
+  | 'document.copied'
   | 'document.downloaded'
   | 'draft.requested'
   | 'draft.viewed'
