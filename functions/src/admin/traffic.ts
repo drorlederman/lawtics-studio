@@ -104,8 +104,8 @@ export const adminUserTraffic = onCall(callOpts(), async (req) => {
       .collectionGroup('documents')
       .where('uploadedBy', '==', uid)
       .orderBy('uploadedAt', 'desc')
-      .limit(EVENTS)
-      .select('contentType', 'size', 'uploadedAt', 'pageCount', 'status')
+      .limit(EVENTS * 3)
+      .select('contentType', 'size', 'uploadedAt', 'pageCount', 'status', 'copiedFrom')
       .get(),
   ]);
   return {
@@ -115,7 +115,8 @@ export const adminUserTraffic = onCall(callOpts(), async (req) => {
       const reason = action.endsWith('.failed') ? String(d.get('details.reason') ?? '') : '';
       return { action, at: ms(d.get('at')), ...(reason ? { reason } : {}) };
     }),
-    files: docs.docs.map((d) => ({
+    // עותק מתיק אחר הוא לא קובץ שהועלה
+    files: docs.docs.filter((d) => !d.get('copiedFrom')).slice(0, EVENTS).map((d) => ({
       type: String(d.get('contentType') ?? ''),
       size: Number(d.get('size') ?? 0),
       pages: Number(d.get('pageCount') ?? 0) || null,

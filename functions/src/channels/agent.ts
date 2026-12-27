@@ -4,16 +4,18 @@ import { logger } from 'firebase-functions/v2';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { HttpsError, onRequest } from 'firebase-functions/v2/https';
 import { REGION } from '../config';
+import { copyDocuments, countNew } from '../documents/copy';
 import { createEdit } from '../editing/edits';
 import { readDocx } from '../editing/ooxml';
 import { db, FieldValue, Timestamp } from '../lib/firebase';
 import { deleteGuest, sweepGuests } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
-import { checkUnit, countMessage, getTrial, QuotaError } from '../lib/quotas';
+import { checkUnit, countMessage, getTrial, getUserLimits, QuotaError } from '../lib/quotas';
 import { checkBudget, setUsageContext } from '../lib/usage';
 import { deliverResult, usedNotes } from './deliver';
 import { DOCX_MIME, fileType } from './files';
 import { createGuest, MAX_GUEST_CASES, newGuestCase, offerGuest, redeemCode, sendCode, sendQuota } from './guest';
+import { COMMANDS, copyRoute, intent, mentions, newCaseName, type Command } from './intents';
 import { routeText } from './route';
 import {
   acceptTerms,
@@ -46,6 +48,7 @@ import {
   splitText,
   sendText,
   webhookSecret,
+  type Button,
   type Incoming,
   type IncomingFile,
   type TgUpdate,
@@ -53,11 +56,34 @@ import {
 import { caseDocs, describeDocs, listDocs, startDraft } from './waiting';
 
 const SUPPORT_EMAIL = 'info@lawtics.co.il';
-const MENU = { draft: 'מסמך חדש', cases: 'החלפת תיק', status: 'מה המצב?', docs: 'המסמכים שלי', human: 'נציג', newCase: 'תיק חדש', join: 'פתיחת חשבון', wipe: 'מחיקת הכול' } as const;
-const menuFor = (link: Link) =>
-  link.guestOrg
-    ? [[MENU.draft, MENU.docs], [MENU.status, MENU.cases], [MENU.newCase, MENU.join], [MENU.wipe]]
-    : [[MENU.draft, MENU.docs], [MENU.status, MENU.cases], [MENU.human]];
+const MENU = {
+  draft: 'מסמך חדש',
+  fix: 'תיקון מסמך',
+  docs: 'המסמכים שלי',
+  copy: 'הוספה מתיק אחר',
+  cases: 'החלפת תיק',
+  newCase: 'תיק חדש',
+  status: 'מה המצב?',
+  more: 'עוד אפשרויות',
+  // הכפתורים האלה עברו ל"עוד אפשרויות", ועדיין מופיעים בשיחות ישנות
+  human: 'נציג',
+  join: 'פתיחת חשבון',
+  wipe: 'מחיקת הכול',
+} as const;
+const KEYBOARD = [
+  [MENU.draft, MENU.fix],
+  [MENU.docs, MENU.copy],
+  [MENU.cases, MENU.newCase],
+  [MENU.status, MENU.more],
+];
+/** מקדמים כשהכפתורים משתנים. טלגרם מחליפה אותם רק כשנשלחת הודעה עם התפריט החדש. */
+const MENU_VERSION = 2;
+const SLASH: Record<string, Command> = { '/new': 'draft', '/fix': 'fix', '/docs': 'docs', '/copy': 'copy', '/cases': 'cases', '/newcase': 'newCase', '/status': 'status', '/more': 'more', '/start': 'help', '/help': 'help', '/human': 'human', '/join': 'join' };
+const pressed = (text: string): Command | undefined => SLASH[text] ?? COMMANDS.find((c) => (MENU as Record<string, string>)[c] === text);
+
+/** כפתור בתוך הודעה שמפעיל פקודה, כדי שאף אחד לא יצטרך להקליד אותה */
+const BUTTON_COMMANDS = ['help', 'human', 'join', 'copy', 'privacy', 'stop', 'delete'];
+const button = (text: string, command: string): Button => ({ text, data: `m:${command}` });
 
 const TERMS = [
   'לפני שמתחילים, חשוב לדעת:',
@@ -76,8 +102,8 @@ const termsData = (origin: string) => `terms:${origin.slice(0, 16)}`;
 async function askTerms(chatId: string, email: string, origin: string, hello = ''): Promise<void> {
   await sendText(
     chatId,
-    `${hello}הטלגרם הזה מחובר לחשבון:\n${email}\n\nאם זה לא החשבון שלך, אל תמשיכו. שלחו /stop כדי לנתק.\n\n${TERMS}`,
-    [[{ text: 'זה החשבון שלי, ואני מסכים/ה', data: termsData(origin) }]],
+    `${hello}הטלגרם הזה מחובר לחשבון:\n${email}\n\nאם זה לא החשבון שלך, לוחצים על ניתוק.\n\n${TERMS}`,
+    [[{ text: 'זה החשבון שלי, ואני מסכים/ה', data: termsData(origin) }], [button('זה לא החשבון שלי, לנתק', 'stop')]],
   );
 }
 
@@ -86,6 +112,9 @@ const HOW = [
   '1. שולחים לכאן מסמכים או צילומים, והם נשמרים בתיק.',
   '2. כותבים איזה מסמך צריך, למשל: "צריך תשובה לתביעה".',
   '3. מקבלים קובץ Word. רוצים לשנות? כותבים מה, והתיקונים יסומנו בקובץ.',
+  '',
+  'לכל תיק יש מסמכים משלו, ורק הם משמשים לכתיבה בו.',
+  'כל הפעולות נמצאות בכפתורים שלמטה, ואפשר גם לבקש במילים. למשל: "תעביר את כל המסמכים לתיק של דנה".',
 ].join('\n');
 
 // ---------- קבלה ----------
@@ -217,10 +246,16 @@ export const onChannelMessage = onDocumentCreated(
 
 // ---------- שיחה ----------
 
-export async function handle(msg: Incoming): Promise<void> {
+export async function handle(incoming: Incoming): Promise<void> {
+  let msg = incoming;
   // כיבוי הבוט חל גם על הודעות שכבר בתור
   if (!(await telegramSettings()).enabled) return;
   const id = linkId('telegram', msg.chatId);
+  const asked = msg.button?.data.startsWith('m:') ? msg.button.data.slice(2) : '';
+  if (msg.button && BUTTON_COMMANDS.includes(asked)) {
+    await api('answerCallbackQuery', { callback_query_id: msg.button.callbackId }).catch(() => undefined);
+    msg = { ...msg, button: null, text: `/${asked}` };
+  }
   // גם חשבונות לא מחוברים מוגבלים, כי כל אחד יכול לכתוב לבוט
   if (msg.text === '/stop' || msg.text === '/delete' || msg.text === MENU.wipe) {
     const s = await loadLink(id);
@@ -257,11 +292,11 @@ export async function handle(msg: Incoming): Promise<void> {
       return;
     }
     if (done.state === 'guest') {
-      await sendText(msg.chatId, 'יש כאן מסמכים ששמרת בלי חשבון, ולכן עוד לא חיברתי. כדי להעביר אותם לחשבון שלך לוחצים "פתיחת חשבון" וכותבים את המייל של החשבון. אם אין בהם צורך, מוחקים אותם עם /delete ואז פותחים שוב את הקישור.', [[{ text: 'פתיחת חשבון', data: 'join' }]]);
+      await sendText(msg.chatId, 'יש כאן מסמכים ששמרת בלי חשבון, ולכן עוד לא חיברתי. כדי להעביר אותם לחשבון שלך לוחצים "פתיחת חשבון" וכותבים את המייל של החשבון. אם אין בהם צורך, מוחקים אותם ואז פותחים שוב את הקישור.', [[{ text: 'פתיחת חשבון', data: 'join' }], [button(MENU.wipe, 'delete')]]);
       return;
     }
     if (done.state === 'other-account') {
-      await sendText(msg.chatId, 'הטלגרם הזה כבר מחובר לחשבון אחר, ולכן לא שיניתי כלום. אם רוצים להחליף חשבון, שולחים /stop ואז פותחים שוב את הקישור.');
+      await sendText(msg.chatId, 'הטלגרם הזה כבר מחובר לחשבון אחר, ולכן לא שיניתי כלום. אם רוצים להחליף חשבון, מנתקים אותו ואז פותחים שוב את הקישור.', [[button('ניתוק החשבון המחובר', 'stop')]]);
       return;
     }
     await sendText(msg.chatId, `הקישור כבר לא בתוקף. אפשר ליצור קישור חדש באתר: ${siteUrl('/messaging')}`);
@@ -274,7 +309,7 @@ export async function handle(msg: Incoming): Promise<void> {
     if (!(await createGuest(id, 'telegram', msg.chatId))) return offerGuest('telegram', msg.chatId);
     l = await loadLink(id);
     if (l.state === 'ok') {
-      await sendMenu(msg.chatId, HOW, menuFor(l.link));
+      await showMenu(id, l.link, HOW);
       await sendText(msg.chatId, 'פתחתי לך תיק. אפשר לשלוח מסמך, או לכתוב מה צריך.');
     }
     return;
@@ -293,7 +328,7 @@ export async function handle(msg: Incoming): Promise<void> {
     await patchLink(id, link.uid, { guestActiveAt: Timestamp.now() });
     const leaving = msg.button && /^(del:|keep|join)/.test(msg.button.data);
     if (!leaving && msg.text !== '/join' && msg.text !== MENU.join && !link.awaitingEmail && !link.emailCode && !(await getTrial()).enabled) {
-      await sendText(msg.chatId, 'השימוש בלי חשבון מושהה כרגע. אפשר לפתוח חשבון ולהעביר אליו את המסמכים, או למחוק אותם עם /delete.', [[{ text: 'פתיחת חשבון', data: 'join' }]]);
+      await sendText(msg.chatId, 'השימוש בלי חשבון מושהה כרגע. אפשר לפתוח חשבון ולהעביר אליו את המסמכים, או למחוק אותם.', [[{ text: 'פתיחת חשבון', data: 'join' }], [button(MENU.wipe, 'delete')]]);
       return;
     }
   }
@@ -301,7 +336,7 @@ export async function handle(msg: Incoming): Promise<void> {
   if (!link.termsAt) {
     if (msg.button?.data === termsData(link.origin)) {
       await acceptTerms(id, link.uid);
-      await sendMenu(msg.chatId, HOW, menuFor(link));
+      await showMenu(id, link, HOW);
       await showCases(id, link, 'באיזה תיק עובדים?');
       return;
     }
@@ -309,6 +344,8 @@ export async function handle(msg: Incoming): Promise<void> {
     if (email) await askTerms(msg.chatId, email, link.origin);
     return;
   }
+
+  if (link.menu !== MENU_VERSION) await showMenu(id, link, 'עדכנתי את התפריט. כל הפעולות מופיעות עכשיו בכפתורים שלמטה, ואפשר גם לבקש במילים.');
 
   // טיוטה שאושרה ומחכה למסמך שנתקע בקריאה: כל הודעה היא הזדמנות להתחיל אותה
   if (link.pending?.waiting) await startDraft(id, link.pending.id, false);
@@ -320,6 +357,11 @@ export async function handle(msg: Incoming): Promise<void> {
     return;
   }
   return onText(id, link, msg.text);
+}
+
+async function showMenu(id: string, link: Link, text: string): Promise<void> {
+  await sendMenu(link.chatId, text, KEYBOARD);
+  if (link.menu !== MENU_VERSION) await patchLink(id, link.uid, { menu: MENU_VERSION });
 }
 
 /** רשימת התיקים לבחירה. תיק יחיד נבחר לבד. */
@@ -450,7 +492,7 @@ async function askEmail(id: string, link: Link): Promise<void> {
 async function onAnswer(id: string, link: Link, text: string): Promise<boolean> {
   if (!link.guestOrg || (!link.awaitingEmail && !link.awaitingCase && !link.emailCode)) return false;
   // כפתור או פקודה במקום תשובה: יוצאים מהשאלה
-  const command = text.startsWith('/') || (Object.values(MENU) as string[]).includes(text);
+  const command = text.startsWith('/') || !!pressed(text);
   const clear = { awaitingEmail: FieldValue.delete(), emailCode: FieldValue.delete(), awaitingCase: FieldValue.delete() };
   if (command) {
     await patchLink(id, link.uid, clear);
@@ -477,16 +519,22 @@ async function onAnswer(id: string, link: Link, text: string): Promise<boolean> 
     await sendText(link.chatId, reply);
     return true;
   }
-  const title = text.replace(/\s+/g, ' ').trim().slice(0, 100);
-  const c = await newGuestCase(id, link, title);
   await patchLink(id, link.uid, clear);
+  await createCase(id, link, text);
+  return true;
+}
+
+async function openCase(id: string, link: Link, key: CaseKey, heldId?: string): Promise<void> {
+  // אם הבחירה תיכשל באמצע, הקובץ הבא לא יישמר בתיק הקודם
+  await patchLink(id, link.uid, { current: FieldValue.delete() });
+  const c = await caseFor(link.uid, key);
   if (!c) {
-    await sendText(link.chatId, `בלי חשבון אפשר לפתוח עד ${MAX_GUEST_CASES} תיקים.`);
-    return true;
+    await sendText(link.chatId, 'אין לך גישה לתיק הזה מכאן.');
+    return;
   }
   await choose(id, link, c);
-  await sendText(link.chatId, `פתחתי תיק: ${c.title}\nעובדים עליו עכשיו.`);
-  return true;
+  await sendText(link.chatId, `עובדים על התיק: ${c.title}`);
+  return releaseHeld(id, link, c, heldId);
 }
 
 async function onButton(id: string, link: Link, data: string): Promise<void> {
@@ -498,18 +546,22 @@ async function onButton(id: string, link: Link, data: string): Promise<void> {
       await showCases(id, link, `נשלחו עוד דברים מאז השאלה הזו. ${heldQuestion(link.held)}`, link.held.id);
       return;
     }
-    // אם הבחירה תיכשל באמצע, הקובץ הבא לא יישמר בתיק הקודם
-    await patchLink(id, link.uid, { current: FieldValue.delete() });
-    const c = await caseFor(link.uid, { orgId: a, caseId: b });
-    if (!c) {
+    return openCase(id, link, { orgId: a, caseId: b }, heldId);
+  }
+  // הוספת מסמכים מתיק אחר: בחירת יעד, בחירת מקור, ואישור
+  if (kind === 'cg' && valid(a) && link.copy?.id === a && Date.now() - link.copy.at.toMillis() < OFFER_MS) return copyNow(id, link, link.copy);
+  if ((kind === 'ct' || kind === 'cs') && valid(a)) {
+    const { cases } = await listCases(link.uid);
+    const to = cases.find((c) => c.caseId === a);
+    const from = cases.find((c) => c.caseId === b);
+    if (!to || (kind === 'cs' && !from) || from === to) {
       await sendText(link.chatId, 'אין לך גישה לתיק הזה מכאן.');
       return;
     }
-    await choose(id, link, c);
-    await sendText(link.chatId, `עובדים על התיק: ${c.title}`);
-    return releaseHeld(id, link, c, heldId);
+    return offerCopy(id, link, cases, to, from);
   }
   if (kind === 'join') return askEmail(id, link);
+  if (kind === 'cn') return sendText(link.chatId, 'בסדר, לא הוספתי כלום.');
   if (kind === 'keep') {
     await sendText(link.chatId, 'לא מחקתי כלום.');
     return;
@@ -546,50 +598,158 @@ async function onButton(id: string, link: Link, data: string): Promise<void> {
 }
 
 async function onText(id: string, link: Link, text: string): Promise<void> {
-  const { chatId } = link;
   if (await onAnswer(id, link, text)) return;
-  if (link.guestOrg && (text === MENU.join || text === '/join')) return askEmail(id, link);
-  if (link.guestOrg && (text === MENU.newCase || text === '/newcase')) {
-    await patchLink(id, link.uid, { awaitingCase: true, awaitingRequest: FieldValue.delete() });
-    await sendText(chatId, 'איך לקרוא לתיק? למשל: "התביעה מול המוסך".');
-    return;
+  // אחרי "תיקון מסמך" ההודעה היא התיקון עצמו, גם אם היא נשמעת כמו פקודה
+  const cmd = pressed(text) ?? (link.awaitingRequest === 'edit' ? null : intent(text));
+  if (cmd) return command(id, link, cmd, text);
+  const c = await currentCase(id, link);
+  if (!c) return holdAndAsk(id, link, { text });
+  return request(id, link, c, text);
+}
+
+/** פעולה מהתפריט. מגיעה מכפתור, מפקודה או מבקשה במילים (ואז text הוא הבקשה). */
+async function command(id: string, link: Link, cmd: Command, text: string): Promise<void> {
+  const { chatId } = link;
+  // בחירה בפעולה אחרת מבטלת את ההמתנה לתיאור של מסמך או תיקון
+  if (link.awaitingRequest) await patchLink(id, link.uid, { awaitingRequest: FieldValue.delete() });
+  if (cmd === 'join' && link.guestOrg) return askEmail(id, link);
+  if (cmd === 'help' || cmd === 'join') return showMenu(id, link, HOW);
+  if (cmd === 'human') return sendText(chatId, `לשיחה עם אדם אפשר לכתוב לנו: ${SUPPORT_EMAIL}\nלא צריך לשלוח במייל פרטים מהתיק.`);
+  if (cmd === 'more') {
+    return sendText(chatId, 'מה עוד אפשר לעשות:', [
+      [button('איך זה עובד', 'help'), button('שיחה עם נציג', 'human')],
+      ...(link.guestOrg ? [[button(MENU.join, 'join')]] : []),
+      [button('מדיניות הפרטיות', 'privacy')],
+      [link.guestOrg ? button('מחיקת כל המסמכים שלי', 'delete') : button('ניתוק הטלגרם מהחשבון', 'stop')],
+    ]);
   }
-  if (text === MENU.cases || text === '/cases') {
+  if (cmd === 'newCase') return openNewCase(id, link, text);
+  if (cmd === 'copy') return startCopy(id, link, text);
+  if (cmd === 'cases') {
+    // נכתב שם של תיק אחד: עוברים אליו בלי לשאול
+    const named = pressed(text) ? [] : mentions(text, (await listCases(link.uid)).cases);
+    if (named.length === 1) return openCase(id, link, named[0].c);
     // עד שנבחר תיק, קובץ שנשלח מחכה ולא נשמר בתיק הקודם
     await patchLink(id, link.uid, { current: FieldValue.delete() });
     const only = await showCases(id, link, 'באיזה תיק עובדים?');
     if (only) await releaseHeld(id, link, only, undefined);
     return;
   }
-  if (text === MENU.human || text === '/human') {
-    await sendText(chatId, `לשיחה עם אדם אפשר לכתוב לנו: ${SUPPORT_EMAIL}\nלא צריך לשלוח במייל פרטים מהתיק.`);
-    return;
-  }
-  if (text === '/start' || text === '/help') {
-    await sendMenu(chatId, HOW, menuFor(link));
-    return;
-  }
-  const askDraft = text === MENU.draft || text === '/new';
   const c = await currentCase(id, link);
-  if (text === MENU.docs || text === '/docs' || asksForDocs(text)) {
+  if (cmd === 'docs') {
     const chosen = c ?? (await showCases(id, link, 'של איזה תיק?'));
-    return chosen ? showDocs(link, chosen) : undefined;
+    return chosen ? showDocs(id, link, chosen) : undefined;
   }
-  if (text === MENU.status || text === '/status') {
+  if (cmd === 'status') {
     const chosen = c ?? (await showCases(id, link, 'על איזה תיק לבדוק?'));
-    return chosen ? status(link, chosen) : undefined;
+    return chosen ? status(id, link, chosen) : undefined;
   }
-  if (askDraft) {
-    await patchLink(id, link.uid, { awaitingRequest: true });
-    await sendText(chatId, 'איזה מסמך צריך? אפשר לכתוב במילים פשוטות, למשל: "תשובה לתביעה, אני לא חייב את הכסף כי שילמתי".');
-    if (!c) await showCases(id, link, 'ובאיזה תיק?');
-    return;
+  if (cmd === 'fix') {
+    const last = c && link.last?.caseId === c.caseId ? link.last : undefined;
+    if (!last) return sendText(chatId, NOTHING_TO_FIX);
+    await patchLink(id, link.uid, { awaitingRequest: 'edit' });
+    return sendText(chatId, `מה לתקן בקובץ "${last.name}"? אפשר לכתוב במילים פשוטות, למשל: "תוסיף סעיף על הוצאות" או "תקצר את הפתיחה".`);
   }
-  if (!c) {
-    await holdAndAsk(id, link, { text });
-    return;
+  await patchLink(id, link.uid, { awaitingRequest: true });
+  await sendText(chatId, 'איזה מסמך צריך? אפשר לכתוב במילים פשוטות, למשל: "תשובה לתביעה, אני לא חייב את הכסף כי שילמתי".');
+  if (!c) await showCases(id, link, 'ובאיזה תיק?');
+}
+
+async function openNewCase(id: string, link: Link, text: string): Promise<void> {
+  if (!link.guestOrg) return sendText(link.chatId, `תיק חדש של חשבון פותחים באתר: ${siteUrl('/cases')}\nאחרי שפתחתם אותו, בוחרים "שיתוף" ומסמנים "עבודה על התיק דרך טלגרם".`);
+  const name = pressed(text) ? '' : newCaseName(text);
+  if (name) return createCase(id, link, name);
+  await patchLink(id, link.uid, { awaitingCase: true });
+  await sendText(link.chatId, 'איך לקרוא לתיק? למשל: "התביעה מול המוסך".');
+}
+
+async function createCase(id: string, link: Link, name: string): Promise<void> {
+  const c = await newGuestCase(id, link, name.replace(/\s+/g, ' ').trim().slice(0, 100));
+  if (!c) return sendText(link.chatId, `בלי חשבון אפשר לפתוח עד ${MAX_GUEST_CASES} תיקים.`);
+  await choose(id, link, c);
+  await sendText(link.chatId, `פתחתי תיק: ${c.title}\nעובדים עליו עכשיו. אין בו עדיין מסמכים.`, (await casesWithDocs(link, c)).length ? [[button('להוסיף מסמכים מתיק אחר', 'copy')]] : undefined);
+}
+
+// ---------- הוספת מסמכים מתיק אחר ----------
+
+/** אישור ישן לא מעתיק: מאז אולי השתנה מי שותף בתיק */
+const OFFER_MS = 30 * 60_000;
+
+const docCount = (n: number) => (n === 1 ? 'מסמך אחד' : `${n} מסמכים`);
+
+/** תיקים אחרים שיש בהם מסמכים שעוד לא בתיק הזה ואפשר להוסיף לתיק הזה. רק באותו ארגון, כדי שמסמך של משרד אחד לא יגיע לאחר. */
+async function casesWithDocs(link: Link, to: CaseKey, cases?: CaseRef[]): Promise<Array<{ c: CaseRef; n: number }>> {
+  const others = (cases ?? (await listCases(link.uid)).cases).filter((x) => x.orgId === to.orgId && !sameCase(x, to));
+  const counts = await countNew(to, others);
+  return others.map((c, i) => ({ c, n: counts[i] })).filter((x) => x.n);
+}
+
+async function startCopy(id: string, link: Link, text: string): Promise<void> {
+  const { cases } = await listCases(link.uid);
+  if (cases.length < 2) {
+    return sendText(link.chatId, `יש לך כאן רק תיק אחד, ולכן אין מאיפה להוסיף מסמכים. לפתיחת תיק נוסף לוחצים "${MENU.newCase}".`);
   }
-  return request(id, link, c, text);
+  const { to, from } = copyRoute(pressed(text) ? '' : text, cases, await currentCase(id, link));
+  if (!to) {
+    return sendText(link.chatId, 'לאיזה תיק להוסיף את המסמכים?', cases.filter((c) => c !== from).map((c) => [{ text: c.title, data: `ct:${c.caseId}${from ? `:${from.caseId}` : ''}` }]));
+  }
+  return offerCopy(id, link, cases, to, from);
+}
+
+/** מציג מה יועתק ומחכה לאישור. בלי תיק מקור, שואל מאיפה. */
+async function offerCopy(id: string, link: Link, cases: CaseRef[], to: CaseRef, from?: CaseRef): Promise<void> {
+  if (from && from.orgId !== to.orgId) return sendText(link.chatId, 'אפשר להוסיף מסמכים רק בין תיקים של אותו ארגון.');
+  const options = from ? [] : await casesWithDocs(link, to, cases);
+  if (!from && !options.length) return sendText(link.chatId, `אין בתיקים האחרים מסמכים שקראתי ושעוד לא נמצאים בתיק "${to.title}".`);
+  const source = from ?? (options.length === 1 ? options[0].c : undefined);
+  if (!source) {
+    return sendText(link.chatId, `מאיזה תיק להוסיף מסמכים לתיק "${to.title}"?`, options.map(({ c, n }) => [{ text: `${c.title.slice(0, 40)} (${docCount(n)})`, data: `cs:${to.caseId}:${c.caseId}` }]));
+  }
+  const docs = await caseDocs(source);
+  if (!docs.ready.length) return sendText(link.chatId, `בתיק "${source.title}" אין מסמכים שקראתי.${docs.reading ? ` עוד בקריאה: ${docs.reading}. אפשר לנסות שוב בעוד כמה דקות.` : ''}`);
+  const offer = randomBytes(6).toString('hex');
+  const key = (c: CaseRef): CaseKey => ({ orgId: c.orgId, caseId: c.caseId });
+  await patchLink(id, link.uid, { copy: { id: offer, to: key(to), from: key(source), docs: docs.ready, at: Timestamp.now() } });
+  await sendText(
+    link.chatId,
+    [
+      `להוסיף לתיק "${to.title}" את כל המסמכים מהתיק "${source.title}"?`,
+      `${docCount(docs.ready.length)}:\n${listDocs(docs)}`,
+      ...(docs.reading ? [`עוד בקריאה, ולא יתווספו עכשיו: ${docs.reading}.`] : []),
+      ...(docs.failed ? [`לא הצלחתי לקרוא, ולא יתווספו: ${docs.failed}.`] : []),
+      `המסמכים יישארו גם בתיק "${source.title}".${link.guestOrg ? '' : ` מי שיש לו גישה לתיק "${to.title}" יוכל לראות אותם.`}`,
+    ].join('\n\n'),
+    [[{ text: 'כן, להוסיף', data: `cg:${offer}` }, { text: 'לא', data: 'cn' }]],
+  );
+}
+
+async function copyNow(id: string, link: Link, offer: NonNullable<Link['copy']>): Promise<void> {
+  const { from } = offer;
+  const to = await caseFor(link.uid, offer.to);
+  if (!to || !(await caseFor(link.uid, from))) return sendText(link.chatId, 'אין לך גישה לתיק הזה מכאן.');
+  if ((await getUserLimits(link.uid)).blocked) return sendText(link.chatId, `השימוש שלך הושהה. אפשר לפנות ל-${SUPPORT_EMAIL}`);
+  await sendText(link.chatId, 'מוסיף את המסמכים. זה יכול לקחת כמה דקות.');
+  const allowed = async () => {
+    const [l, a, b, limits, bot] = await Promise.all([loadLink(id), caseFor(link.uid, from), caseFor(link.uid, to), getUserLimits(link.uid), telegramSettings()]);
+    return l.state === 'ok' && l.link.origin === link.origin && !!a && !!b && !limits.blocked && bot.enabled;
+  };
+  const r = await copyDocuments(link.uid, from, to, offer.docs, allowed);
+  if (!(await allowed())) return sendText(link.chatId, 'הגישה לאחד התיקים הוסרה, ולכן עצרתי.');
+  await choose(id, link, to);
+  const now = await loadLink(id);
+  const pending = now.state === 'ok' && now.link.pending && sameCase(now.link.pending, to) ? now.link.pending : undefined;
+  await sendText(
+    link.chatId,
+    [
+      r.added ? `הוספתי ${docCount(r.added)} לתיק "${to.title}".` : r.failed || r.left ? 'לא הצלחתי להוסיף מסמכים.' : `כל המסמכים כבר נמצאים בתיק "${to.title}".`,
+      ...(r.added && r.existed ? [`${docCount(r.existed)} כבר היו בו.`] : []),
+      ...(r.failed || r.left ? [`לא נוספו: ${r.failed + r.left}. אפשר לבקש שוב, ואמשיך רק עם מה שחסר.`] : []),
+      'עובדים עליו עכשיו.',
+    ].join('\n'),
+    pending && !pending.waiting ? [[{ text: 'להכין עכשיו את המסמך שביקשתי', data: `go:${pending.id}` }]] : undefined,
+  );
+  // טיוטה שאושרה וחיכתה למסמך שחסר בתיק
+  if (pending?.waiting) await startDraft(id, pending.id, false);
 }
 
 /** בקשה חופשית: מסמך חדש או תיקון של הקובץ האחרון */
@@ -597,18 +757,20 @@ async function request(id: string, link: Link, c: CaseRef, text: string): Promis
   const last = link.last?.caseId === c.caseId ? link.last : undefined;
   if (link.awaitingRequest) {
     await patchLink(id, link.uid, { awaitingRequest: FieldValue.delete() });
-    return proposeDraft(id, link, c, text);
+    return link.awaitingRequest === 'edit' && last ? edit(id, link, c, text, false) : proposeDraft(id, link, c, text);
   }
   setUsageContext({ orgId: c.orgId, uid: link.uid, feature: 'detect' });
   const inBudget = await checkBudget(c.orgId, link.uid).then(() => true, () => false);
   const action = await routeText(text, last?.name ?? null, inBudget);
   if (action === 'draft') return proposeDraft(id, link, c, text);
   if (action === 'edit') return edit(id, link, c, text, false);
+  if (action !== 'unclear') return command(id, link, action, text);
   const pid = randomBytes(6).toString('hex');
   await patchLink(id, link.uid, { pending: { id: pid, instructions: text, orgId: c.orgId, caseId: c.caseId } });
   await sendText(link.chatId, 'לא בטוח שהבנתי. מה לעשות?', [
     [{ text: 'להכין מסמך חדש', data: `new:${pid}` }],
     ...(last ? [[{ text: `לתקן את ${last.name}`, data: `fix:${pid}` }]] : []),
+    [button('להראות מה אפשר לעשות', 'help')],
   ]);
 }
 
@@ -633,12 +795,19 @@ async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: st
           ...(docs.reading ? [`עוד בקריאה: ${docs.reading}. אחכה להם לפני שאתחיל.`] : []),
           ...(docs.failed ? [`לא הצלחתי לקרוא: ${docs.failed}. כדאי לשלוח אותם שוב.`] : []),
         ].join('\n');
+  const others = await casesWithDocs(link, c);
+  const elsewhere = others.length ? `\n\nבתיקים אחרים יש עוד מסמכים (${others.map((x) => `${x.c.title.slice(0, 40)}: ${x.n}`).join(', ')}). הם לא ישמשו כאן אם לא תוסיפו אותם.` : '';
   await sendText(
     link.chatId,
-    `להכין מסמך חדש?\n\nתיק: ${c.title}\nהבקשה: ${instructions.length > 600 ? `${instructions.slice(0, 600)}…` : instructions}\n\n${sources}`,
-    [[{ text: 'כן, להכין', data: `go:${pid}` }, { text: 'לא', data: `no:${pid}` }]],
+    `להכין מסמך חדש?\n\nתיק: ${c.title}\nהבקשה: ${instructions.length > 600 ? `${instructions.slice(0, 600)}…` : instructions}\n\n${sources}${elsewhere}`,
+    [
+      [{ text: 'כן, להכין', data: `go:${pid}` }, { text: 'לא', data: `no:${pid}` }],
+      ...(others.length ? [[button('להוסיף קודם מסמכים מתיק אחר', 'copy')]] : []),
+    ],
   );
 }
+
+const NOTHING_TO_FIX = 'אין לי כרגע קובץ פתוח לתיקון בתיק הזה. אפשר לשלוח לי לכאן את קובץ ה-Word, או לבקש מסמך חדש.';
 
 /** בקשה אחת בכל פעם: תיקון שנשלח באמצע תיקון היה חל על הגרסה הישנה */
 async function busy(link: Link): Promise<boolean> {
@@ -653,7 +822,7 @@ async function busy(link: Link): Promise<boolean> {
 async function edit(id: string, link: Link, c: CaseRef, instructions: string, applyComments: boolean): Promise<void> {
   const last = link.last?.caseId === c.caseId ? link.last : undefined;
   if (!last) {
-    await sendText(link.chatId, 'עוד אין קובץ לתקן בתיק הזה. אפשר לשלוח לי קובץ Word, או לבקש מסמך חדש.');
+    await sendText(link.chatId, NOTHING_TO_FIX);
     return;
   }
   if (await busy(link)) return;
@@ -735,37 +904,37 @@ async function saveFile(id: string, link: Link, c: CaseRef, file: HeldFile): Pro
   );
 }
 
-/** שאלה בכתב על המסמכים, במקום לחיצה על הכפתור */
-export const asksForDocs = (text: string) => text.length < 60 && /^(אילו|איזה|מה ה)\s*(מסמכים|קבצים)(\s.*)?\s(יש|נמצאים|קראת|אצלך|בתיק|שמרת)/.test(text);
-
 /** מה יש בתיק, מה נקרא, ובמה השתמשתי בקובץ האחרון שהכנתי */
-async function showDocs(link: Link, c: CaseRef): Promise<void> {
+async function showDocs(id: string, link: Link, c: CaseRef): Promise<void> {
   const docs = await caseDocs(c);
   const last = link.last?.caseId === c.caseId && link.last.kind !== 'document' ? link.last : undefined;
   const made = last ? (await db.doc(`orgs/${c.orgId}/cases/${c.caseId}/${last.kind}s/${last.id}`).get()).data() : undefined;
   const used = made ? usedNotes(made) : '';
-  // מסמכים שנשלחו לתיק אחר לא משמשים כאן, וקל לחשוב שהם נעלמו
-  const others = (await listCases(link.uid)).cases.filter((x) => !sameCase(x, c));
-  const counts = await Promise.all(others.map((x) => db.collection(`orgs/${x.orgId}/cases/${x.caseId}/documents`).count().get()));
-  const elsewhere = others.map((x, i) => ({ title: x.title, n: counts[i].data().count })).filter((x) => x.n);
   const parts = [
     `תיק: ${c.title}`,
-    describeDocs(docs.all), 
-    ...(elsewhere.length
-      ? [`בתיקים אחרים יש עוד מסמכים, והם לא ישמשו בתיק הזה:\n${elsewhere.map((x) => `• ${x.title.slice(0, 80)}: ${x.n === 1 ? 'מסמך אחד' : `${x.n} מסמכים`}`).join('\n')}\nלמעבר ביניהם לוחצים "${MENU.cases}".`]
-      : []),
+    describeDocs(docs.all),
     ...(last && used ? [`בקובץ האחרון, "${last.name}":\n${used}`] : []),
   ];
   // הודעה עם המקלדת, כדי שכפתורים חדשים יופיעו גם בשיחות ישנות
-  for (const t of splitText(parts.join('\n\n'))) await sendMenu(link.chatId, t, menuFor(link));
+  for (const t of splitText(parts.join('\n\n'))) await showMenu(id, link, t);
+  // מסמכים שנשלחו לתיק אחר לא משמשים כאן, וקל לחשוב שהם נעלמו
+  const others = await casesWithDocs(link, c);
+  if (others.length) {
+    await sendText(
+      link.chatId,
+      `בתיקים אחרים יש עוד מסמכים, והם לא ישמשו בתיק הזה. להוסיף אותם לתיק "${c.title}"?`,
+      others.slice(0, 8).map((x) => [{ text: `מהתיק ${x.c.title.slice(0, 35)} (${docCount(x.n)})`, data: `cs:${c.caseId}:${x.c.caseId}` }]),
+    );
+  }
 }
 
-async function status(link: Link, c: CaseRef): Promise<void> {
+async function status(id: string, link: Link, c: CaseRef): Promise<void> {
   const docs = await caseDocs(c);
   const w = link.working;
   const running = w && w.path.startsWith(`orgs/${c.orgId}/cases/${c.caseId}/`) ? (await db.doc(w.path).get()).get('status') : '';
-  await sendMenu(
-    link.chatId,
+  await showMenu(
+    id,
+    link,
     [
       `תיק: ${c.title}`,
       `מסמכים שקראתי: ${docs.ready.length}`,
@@ -775,6 +944,5 @@ async function status(link: Link, c: CaseRef): Promise<void> {
       ...(link.last?.caseId === c.caseId ? [`הקובץ האחרון: ${link.last.name}`] : []),
       `לרשימת המסמכים לוחצים "${MENU.docs}".`,
     ].join('\n'),
-    menuFor(link),
   );
 }

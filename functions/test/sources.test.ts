@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asksForDocs } from '../src/channels/agent';
+import { intent } from '../src/channels/intents';
 import { thinNote, usedNotes } from '../src/channels/deliver';
 import { splitText } from '../src/channels/telegram';
 import { describeDocs, type DocItem } from '../src/channels/waiting';
@@ -122,7 +122,7 @@ describe('what the user sees about documents', () => {
     expect(parts.join('\n')).toBe(lines.join('\n'));
   });
   it('recognises a written question about the documents', () => {
-    for (const q of ['אילו מסמכים יש לך?', 'איזה קבצים קראת', 'מה המסמכים שנמצאים אצלך']) expect(asksForDocs(q)).toBe(true);
-    for (const q of ['צריך תגובה לעמדת המדינה', 'אילו נימוקים כדאי להוסיף']) expect(asksForDocs(q)).toBe(false);
+    for (const q of ['אילו מסמכים יש לך?', 'איזה קבצים קראת', 'מה המסמכים שנמצאים אצלך']) expect(intent(q)).toBe('docs');
+    for (const q of ['צריך תגובה לעמדת המדינה', 'אילו נימוקים כדאי להוסיף']) expect(intent(q)).toBe(null);
   });
 });

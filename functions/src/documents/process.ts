@@ -144,6 +144,8 @@ export const onDocumentUploaded = onDocumentCreated(
   { ...PROCESS_OPTS, document: 'orgs/{orgId}/cases/{caseId}/documents/{docId}' },
   async (event) => {
     const { orgId, caseId, docId } = event.params;
+    // עותק מתיק אחר מגיע מוכן, עם הטקסט והסיווג. השדה נכתב רק מהשרת, והכללים חוסמים אותו בהעלאה.
+    if (event.data?.get('copiedFrom')) return;
     // מזהה קבוע: טריגר שרץ פעמיים לא כותב את ההעלאה פעמיים ליומן
     const by = event.data?.get('uploadedBy');
     if (typeof by === 'string') {

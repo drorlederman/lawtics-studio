@@ -510,6 +510,22 @@ describe('עבודה בטלגרם', () => {
     await assertSucceeds(updateDoc(doc(fs('partner'), casePath), { title: 'שם חדש' }));
   });
 
+  it('לקוח לא יכול לסמן מסמך כעותק מתיק אחר, כי עותק לא נספר במכסה', async () => {
+    const data = {
+      name: 'a.pdf',
+      storagePath: `${casePath}/documents/cp1-a.pdf`,
+      contentType: 'application/pdf',
+      size: 10,
+      uploadedBy: 'editor',
+      uploadedAt: serverTimestamp(),
+      status: 'uploaded',
+    };
+    const ref = doc(fs('editor'), `${casePath}/documents/cp1`);
+    await assertFails(setDoc(ref, { ...data, copiedFrom: 'x' }));
+    await assertSucceeds(setDoc(ref, data));
+    await assertFails(updateDoc(ref, { copiedFrom: 'x' }));
+  });
+
   it('לקוח לא יכול לשייך מסמך לערוץ הודעות', async () => {
     const data = {
       name: 'a.pdf',

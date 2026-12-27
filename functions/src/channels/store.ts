@@ -70,8 +70,13 @@ export interface Link {
   currentAt?: Timestamp;
   last?: LastFile;
   pending?: PendingDraft;
-  awaitingRequest?: boolean;
+  /** ההודעה הבאה היא תיאור של מסמך חדש (true) או של תיקון */
+  awaitingRequest?: true | 'edit';
+  /** גרסת הכפתורים שהמשתמש רואה */
+  menu?: number;
   held?: Held;
+  /** הוספת מסמכים מתיק אחר שהוצגה ומחכה לאישור. מועתק רק מה שהוצג. */
+  copy?: { id: string; to: CaseKey; from: CaseKey; docs: string[]; at: Timestamp };
   /** שיחה בלי חשבון: המרחב הפרטי שלה, והשימוש האחרון (לפיו היא נמחקת) */
   guestOrg?: string;
   guestActiveAt?: Timestamp;
