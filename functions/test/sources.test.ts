@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { sourceNotes } from '../src/channels/deliver';
+import { asksForDocs } from '../src/channels/agent';
+import { thinNote, usedNotes } from '../src/channels/deliver';
+import { splitText } from '../src/channels/telegram';
+import { describeDocs, type DocItem } from '../src/channels/waiting';
 import { parseProtocol, looksLikeProtocol } from '../src/documents/protocol';
 import { isThin, systemPrompt, userPrompt } from '../src/drafting/agent';
-import { bestText, cutTitles, dedupe, shareBudget, sourceBlock } from '../src/drafting/sources';
+import { bestText, dedupe, shareBudget, sourceBlock, usedSources } from '../src/drafting/sources';
 import { editSystemPrompt, editUserPrompt } from '../src/editing/agent';
 
 const doc = (title: string, text: string, target = false) => ({ title, text, target });
@@ -11,7 +14,7 @@ describe('source budget', () => {
   it('a long document does not push out the short ones', () => {
     const items = [doc('ארוך', 'א'.repeat(1000)), doc('עמדה', 'ב'.repeat(100)), doc('החלטה', 'ג'.repeat(50))];
     expect(shareBudget(items, 400)).toEqual([250, 100, 50]);
-    expect(cutTitles(items, 400)).toEqual(['ארוך']);
+    expect(usedSources(items, 400).map((u) => u.percent)).toEqual([25, 100, 100]);
     const block = sourceBlock('document', items, 400);
     expect(block).toContain('ב'.repeat(100));
     expect(block.match(/כאן נחתך/g)).toHaveLength(1);
@@ -80,13 +83,46 @@ describe('prompts', () => {
   });
 });
 
-describe('sourceNotes', () => {
-  it('tells the user what was not used', () => {
-    expect(sourceNotes({})).toBe('');
-    const t = sourceNotes({ thin: true, refunded: true, unreadSources: ['סריקה'], cutSources: ['חוזה'] });
-    expect(t).toContain('לא ספרתי');
-    expect(sourceNotes({ thin: true, refunded: false })).not.toContain('לא ספרתי');
-    expect(t).toContain('• סריקה');
-    expect(t).toContain('• חוזה');
+describe('what the user sees about documents', () => {
+  it('lists what was used, how much of it, and what was left out', () => {
+    expect(usedNotes({})).toBe('');
+    expect(usedNotes({ usedSources: [] })).toContain('לא השתמשתי באף מסמך');
+    const t = usedNotes({
+      usedSources: [{ title: 'עמדה', percent: 100, target: true }, { title: 'חוזה', percent: 40, target: false }],
+      unreadSources: ['סריקה'],
+      duplicateSources: ['חוזה'],
+    });
+    expect(t).toContain('• עמדה (המסמך שעליו עניתי)');
+    expect(t).toContain('• חוזה - ארוך מדי, השתמשתי רק ב-40%');
+    expect(t).toContain('לא השתמשתי:\n• סריקה');
+    expect(t).toContain('נשלחו פעמיים');
+  });
+  it('a file that was cut by one character is not shown as complete', () => {
+    expect(usedSources([doc('א', 'א'.repeat(1001))], 1000)[0].percent).toBe(99);
+  });
+  it('flags a thin draft', () => {
+    expect(thinNote({})).toBe('');
+    expect(thinNote({ thin: true, refunded: true })).toContain('לא ספרתי');
+    expect(thinNote({ thin: true, refunded: false })).not.toContain('לא ספרתי');
+  });
+  it('groups the case documents by state', () => {
+    const d = (title: string, state: DocItem['state'], more: Partial<DocItem> = {}): DocItem => ({ title, file: `${title}.pdf`, state, pages: 2, missing: '', ...more });
+    expect(describeDocs([])).toContain('אין עדיין מסמכים');
+    const t = describeDocs([d('א', 'read'), d('ב', 'failed'), d('ג', 'partial', { missing: '3-5' }), d('ד', 'reading')]);
+    expect(t).toContain('ישמשו לכתיבה (2)');
+    expect(t).toContain("• א | קובץ: א.pdf | 2 עמ'");
+    expect(t).toContain('לא נקראו עמודים 3-5');
+    expect(t.indexOf('• ב')).toBeGreaterThan(t.indexOf('לא הצלחתי לקרוא'));
+  });
+  it('splits long lists at line breaks', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `${i} ${'א'.repeat(90)}`);
+    const parts = splitText(lines.join('\n'));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((x) => x.length <= 4000)).toBe(true);
+    expect(parts.join('\n')).toBe(lines.join('\n'));
+  });
+  it('recognises a written question about the documents', () => {
+    for (const q of ['אילו מסמכים יש לך?', 'איזה קבצים קראת', 'מה המסמכים שנמצאים אצלך']) expect(asksForDocs(q)).toBe(true);
+    for (const q of ['צריך תגובה לעמדת המדינה', 'אילו נימוקים כדאי להוסיף']) expect(asksForDocs(q)).toBe(false);
   });
 });

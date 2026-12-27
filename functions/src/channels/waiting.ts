@@ -26,15 +26,53 @@ export interface CaseDocs {
   types: Record<string, string>;
   reading: number;
   failed: number;
+  all: DocItem[];
+}
+
+export type DocState = 'read' | 'partial' | 'reading' | 'failed';
+export interface DocItem {
+  title: string;
+  /** שם הקובץ כפי שנשלח. הכותרת נקבעת לפי התוכן, ובלי שם הקובץ קשה לזהות אותו */
+  file: string;
+  state: DocState;
+  pages: number;
+  missing: string;
+}
+
+/** כל המסמכים בתיק, עם מה שקרה לכל אחד */
+export function describeDocs(items: DocItem[]): string {
+  if (!items.length) return 'אין עדיין מסמכים בתיק. אפשר לשלוח לכאן קובץ או צילום.';
+  const line = (d: DocItem) =>
+    [
+      `• ${d.title.slice(0, 80)}`,
+      ...(d.file && d.file !== d.title ? [`קובץ: ${d.file.slice(0, 60)}`] : []),
+      ...(d.pages ? [d.pages === 1 ? 'עמוד אחד' : `${d.pages} עמ'`] : []),
+      ...(d.state === 'partial' ? [`לא נקראו עמודים ${d.missing}`] : []),
+    ].join(' | ');
+  const group = (head: string, states: DocState[]) => {
+    const g = items.filter((d) => states.includes(d.state));
+    return g.length ? [`${head} (${g.length}):\n${g.map(line).join('\n')}`] : [];
+  };
+  return [...group('קראתי, וישמשו לכתיבה', ['read', 'partial']), ...group('עוד בקריאה', ['reading']), ...group('לא הצלחתי לקרוא, ולא ישמשו. כדאי לשלוח שוב', ['failed'])].join('\n\n');
 }
 
 export async function caseDocs(key: CaseKey): Promise<CaseDocs> {
-  const s = await db.collection(`orgs/${key.orgId}/cases/${key.caseId}/documents`).select('status', 'uploadedAt', 'textPath', 'title', 'name', 'docType').get();
+  const s = await db.collection(`orgs/${key.orgId}/cases/${key.caseId}/documents`).select('status', 'uploadedAt', 'textPath', 'title', 'name', 'docType', 'pageCount', 'extraction.note').get();
   const at = (d: FirebaseFirestore.DocumentSnapshot) => (d.get('uploadedAt') as Timestamp | undefined)?.toMillis?.() ?? 0;
   const docs = [...s.docs].sort((a, b) => at(b) - at(a));
   const active = (d: FirebaseFirestore.DocumentSnapshot) => ['uploaded', 'processing'].includes(d.get('status')) && Date.now() - at(d) < STUCK_MS;
+  const missing = (d: FirebaseFirestore.DocumentSnapshot) => /^missing-pages:(.+)$/.exec(String(d.get('extraction.note') ?? ''))?.[1] ?? '';
   const read = docs.filter((d) => d.get('status') === 'ready' && d.get('textPath'));
+  const state = (d: FirebaseFirestore.DocumentSnapshot): DocState =>
+    d.get('status') === 'ready' && d.get('textPath') ? (missing(d) ? 'partial' : 'read') : active(d) ? 'reading' : 'failed';
   return {
+    all: docs.map((d) => ({
+      title: String(d.get('title') || d.get('name') || 'מסמך'),
+      file: String(d.get('name') ?? ''),
+      state: state(d),
+      pages: Number(d.get('pageCount') ?? 0),
+      missing: missing(d),
+    })),
     ready: read.map((d) => d.id),
     names: Object.fromEntries(read.map((d) => [d.id, String(d.get('title') || d.get('name') || 'מסמך')])),
     types: Object.fromEntries(read.map((d) => [d.id, String(d.get('docType') ?? '')])),
@@ -56,8 +94,8 @@ async function claimPending(id: string, uid: string, pendingId: string): Promise
 
 /** שמות המסמכים, לתצוגה בהודעה */
 export function listDocs(docs: CaseDocs, ids = docs.ready): string {
-  const shown = ids.slice(0, 10).map((x) => `• ${docs.names[x].slice(0, 100)}`);
-  return [...shown, ...(ids.length > 10 ? [`ועוד ${ids.length - 10}`] : [])].join('\n');
+  const shown = ids.slice(0, MAX_SOURCES).map((x) => `• ${docs.names[x].slice(0, 70)}`);
+  return [...shown, ...(ids.length > MAX_SOURCES ? [`ועוד ${ids.length - MAX_SOURCES}`] : [])].join('\n');
 }
 
 async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs): Promise<KeyDoc> {

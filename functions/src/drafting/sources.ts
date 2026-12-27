@@ -15,6 +15,15 @@ export interface LoadedSources {
   sources: Source[];
   /** מסמכים שנבחרו ואין להם טקסט. נמסר למשתמש, כדי שלא יחשוב שהטיוטה מבוססת עליהם */
   unread: string[];
+  /** עותקים נוספים של אותו קובץ, שלא נשלחו פעמיים */
+  duplicates: string[];
+}
+/** מה באמת נכנס לכתיבה. נשמר על התוצר ומוצג למשתמש. */
+export interface UsedSource {
+  title: string;
+  /** כמה אחוזים מהטקסט נכנסו */
+  percent: number;
+  target: boolean;
 }
 
 /** null = הקובץ לא קיים. שגיאה אחרת נזרקת: עדיף להיכשל מאשר לכתוב מסמך בלי אחד המקורות */
@@ -64,7 +73,9 @@ export async function loadSources(casePath: string, ids: string[], targetId?: st
     }),
   );
   const found = loaded.filter((s): s is Source => !!s);
-  return { sources: dedupe(found.filter((s) => s.text.trim())), unread: found.filter((s) => !s.text.trim()).map((s) => s.title) };
+  const readable = found.filter((s) => s.text.trim());
+  const sources = dedupe(readable);
+  return { sources, duplicates: readable.filter((s) => !sources.includes(s)).map((s) => s.title), unread: found.filter((s) => !s.text.trim()).map((s) => s.title) };
 }
 
 /**
@@ -105,8 +116,15 @@ export function sourceBlock(tag: string, items: Array<Omit<Source, 'id' | 'size'
     .join('\n\n');
 }
 
-/** שמות המסמכים שלא נכנסו במלואם */
-export function cutTitles(items: Array<Omit<Source, 'id' | 'size'>>, budget: number): string[] {
+export function usedSources(items: Array<Omit<Source, 'id' | 'size'>>, budget: number): UsedSource[] {
   const share = shareBudget(items, budget);
-  return items.filter((it, i) => share[i] < it.text.length).map((it) => it.title);
+  // מעגלים כלפי מטה, כדי שמסמך שנחתך לא יוצג כאילו נכנס במלואו
+  return items.map((it, i) => ({ title: it.title, percent: Math.floor((share[i] / it.text.length) * 100), target: !!it.target }));
 }
+
+/** הרישום שנשמר על טיוטה או עריכה */
+export const sourceRecord = (l: LoadedSources, budget: number) => ({
+  usedSources: usedSources(l.sources, budget),
+  unreadSources: l.unread.slice(0, 30),
+  duplicateSources: l.duplicates.slice(0, 30),
+});

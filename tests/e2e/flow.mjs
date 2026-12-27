@@ -587,8 +587,15 @@ console.log('טלגרם');
   assert.equal(reply.get('sourcesUsed'), 2);
   const main = await fdb.doc(`orgs/${g1.guestOrg}/cases/${g1.current.caseId}/documents/${reply.get('targetDocId')}`).get();
   assert.equal(main.get('name'), 'עמדה.txt');
-  await fdb.doc(`userStats/${g1.uid}`).update({ 'trial.drafts': 0, 'trial.documents': 1 });
+  const usedMsg = await until(has('המסמכים שהשתמשתי בהם'), 'באילו מסמכים השתמשתי');
+  assert.equal(usedMsg.text.match(/•/g).length, 2);
+  assert.ok(usedMsg.text.includes('(המסמך שעליו עניתי)'));
   await until(has('סבבי תיקונים שנשארו'), 'סוף הטיוטה הראשונה');
+  // הרשימה זמינה גם אחרי שהמכסה נוצלה
+  await say(ANON, 'אילו מסמכים יש לך?');
+  const docsMsg = await until(has('ישמשו לכתיבה (2)'), 'רשימת המסמכים');
+  assert.ok(docsMsg.text.includes('עמדה.txt') && docsMsg.text.includes('סודי-ביותר.txt') && docsMsg.text.includes('בקובץ האחרון'));
+  await fdb.doc(`userStats/${g1.uid}`).update({ 'trial.drafts': 0, 'trial.documents': 1 });
 
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   const gGo = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((b) => b.callback_data.startsWith('go:')).callback_data;

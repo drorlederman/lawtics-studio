@@ -11,7 +11,7 @@ import { deleteGuest, sweepGuests } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
 import { checkUnit, countMessage, getTrial, QuotaError } from '../lib/quotas';
 import { checkBudget, setUsageContext } from '../lib/usage';
-import { deliverResult } from './deliver';
+import { deliverResult, usedNotes } from './deliver';
 import { DOCX_MIME, fileType } from './files';
 import { createGuest, MAX_GUEST_CASES, newGuestCase, offerGuest, redeemCode, sendCode, sendQuota } from './guest';
 import { routeText } from './route';
@@ -43,20 +43,21 @@ import {
   parseUpdate,
   secretMatches,
   sendMenu,
+  splitText,
   sendText,
   webhookSecret,
   type Incoming,
   type IncomingFile,
   type TgUpdate,
 } from './telegram';
-import { caseDocs, listDocs, startDraft } from './waiting';
+import { caseDocs, describeDocs, listDocs, startDraft } from './waiting';
 
 const SUPPORT_EMAIL = 'info@lawtics.co.il';
-const MENU = { draft: 'מסמך חדש', cases: 'החלפת תיק', status: 'מה המצב?', human: 'נציג', newCase: 'תיק חדש', join: 'פתיחת חשבון', wipe: 'מחיקת הכול' } as const;
+const MENU = { draft: 'מסמך חדש', cases: 'החלפת תיק', status: 'מה המצב?', docs: 'המסמכים שלי', human: 'נציג', newCase: 'תיק חדש', join: 'פתיחת חשבון', wipe: 'מחיקת הכול' } as const;
 const menuFor = (link: Link) =>
   link.guestOrg
-    ? [[MENU.draft, MENU.newCase], [MENU.status, MENU.cases], [MENU.join, MENU.wipe]]
-    : [[MENU.draft, MENU.cases], [MENU.status, MENU.human]];
+    ? [[MENU.draft, MENU.docs], [MENU.status, MENU.cases], [MENU.newCase, MENU.join], [MENU.wipe]]
+    : [[MENU.draft, MENU.docs], [MENU.status, MENU.cases], [MENU.human]];
 
 const TERMS = [
   'לפני שמתחילים, חשוב לדעת:',
@@ -570,6 +571,10 @@ async function onText(id: string, link: Link, text: string): Promise<void> {
   }
   const askDraft = text === MENU.draft || text === '/new';
   const c = await currentCase(id, link);
+  if (text === MENU.docs || text === '/docs' || asksForDocs(text)) {
+    const chosen = c ?? (await showCases(id, link, 'של איזה תיק?'));
+    return chosen ? showDocs(link, chosen) : undefined;
+  }
   if (text === MENU.status || text === '/status') {
     const chosen = c ?? (await showCases(id, link, 'על איזה תיק לבדוק?'));
     return chosen ? status(link, chosen) : undefined;
@@ -730,11 +735,25 @@ async function saveFile(id: string, link: Link, c: CaseRef, file: HeldFile): Pro
   );
 }
 
+/** שאלה בכתב על המסמכים, במקום לחיצה על הכפתור */
+export const asksForDocs = (text: string) => text.length < 60 && /^(אילו|איזה|מה ה)\s*(מסמכים|קבצים)(\s.*)?\s(יש|נמצאים|קראת|אצלך|בתיק|שמרת)/.test(text);
+
+/** מה יש בתיק, מה נקרא, ובמה השתמשתי בקובץ האחרון שהכנתי */
+async function showDocs(link: Link, c: CaseRef): Promise<void> {
+  const docs = await caseDocs(c);
+  const last = link.last?.caseId === c.caseId && link.last.kind !== 'document' ? link.last : undefined;
+  const made = last ? (await db.doc(`orgs/${c.orgId}/cases/${c.caseId}/${last.kind}s/${last.id}`).get()).data() : undefined;
+  const used = made ? usedNotes(made) : '';
+  const parts = [`תיק: ${c.title}`, describeDocs(docs.all), ...(last && used ? [`בקובץ האחרון, "${last.name}":\n${used}`] : [])];
+  // הודעה עם המקלדת, כדי שכפתורים חדשים יופיעו גם בשיחות ישנות
+  for (const t of splitText(parts.join('\n\n'))) await sendMenu(link.chatId, t, menuFor(link));
+}
+
 async function status(link: Link, c: CaseRef): Promise<void> {
   const docs = await caseDocs(c);
   const w = link.working;
   const running = w && w.path.startsWith(`orgs/${c.orgId}/cases/${c.caseId}/`) ? (await db.doc(w.path).get()).get('status') : '';
-  await sendText(
+  await sendMenu(
     link.chatId,
     [
       `תיק: ${c.title}`,
@@ -743,6 +762,8 @@ async function status(link: Link, c: CaseRef): Promise<void> {
       ...(docs.failed ? [`לא הצלחתי לקרוא: ${docs.failed}`] : []),
       running === 'queued' || running === 'processing' ? 'אני עובד עכשיו על הבקשה האחרונה.' : 'אין בקשה שמחכה.',
       ...(link.last?.caseId === c.caseId ? [`הקובץ האחרון: ${link.last.name}`] : []),
+      `לרשימת המסמכים לוחצים "${MENU.docs}".`,
     ].join('\n'),
+    menuFor(link),
   );
 }

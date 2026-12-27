@@ -3,6 +3,7 @@ import { logger } from 'firebase-functions/v2';
 import { writeAudit } from '../lib/audit';
 import { db, FieldValue } from '../lib/firebase';
 import { checkUnit, isGuest } from '../lib/quotas';
+import type { UsedSource } from '../drafting/sources';
 import { caseFor, linkByOrigin, patchLink, siteUrl, telegramSettings, type CaseKey, type ChannelOrigin } from './store';
 import { MAX_SEND, sendFile, sendText } from './telegram';
 
@@ -43,16 +44,26 @@ export function caption(kind: 'draft' | 'edit', d: Record<string, unknown>, case
   ].join('\n');
 }
 
-/** מה שהמשתמש חייב לדעת על המקורות של הטיוטה */
-export function sourceNotes(d: Record<string, unknown>): string {
-  const names = (v: unknown) => ((v ?? []) as string[]).slice(0, 10).map((x) => `• ${String(x).slice(0, 100)}`);
-  const unread = names(d.unreadSources);
-  const cut = names(d.cutSources);
+const bullets = (v: unknown) => ((v ?? []) as string[]).map((x) => `• ${String(x).slice(0, 70)}`);
+
+/** באילו מסמכים השתמשתי ומה לא נכלל. ריק כשלא נרשם (טיוטות ישנות, הגהה בלבד). */
+export function usedNotes(d: Record<string, unknown>): string {
+  const used = (d.usedSources ?? []) as UsedSource[];
+  const unread = bullets(d.unreadSources);
+  const twice = bullets(d.duplicateSources);
+  const line = (u: UsedSource) =>
+    `• ${u.title.slice(0, 70)}${u.target ? ' (המסמך שעליו עניתי)' : ''}${u.percent < 100 ? ` - ארוך מדי, השתמשתי רק ב-${u.percent}% הראשונים` : ''}`;
   return [
-    ...(d.thin ? [`שימו לב: חסר בטיוטה הזו הרבה תוכן${d.refunded ? ', ולכן לא ספרתי אותה' : ''}. כדאי לשלוח את המסמכים החסרים או לפרט יותר, ואז לבקש ${d.refunded ? 'מסמך חדש' : 'להשלים אותה'}.`] : []),
+    ...(used.length ? [`המסמכים שהשתמשתי בהם:\n${used.map(line).join('\n')}`] : d.usedSources ? ['לא השתמשתי באף מסמך מהתיק.'] : []),
     ...(unread.length ? [`לא הצלחתי לקרוא, ולכן לא השתמשתי:\n${unread.join('\n')}`] : []),
-    ...(cut.length ? [`ארוכים מדי, ולכן קראתי רק את החלק הראשון:\n${cut.join('\n')}`] : []),
+    ...(twice.length ? [`נשלחו פעמיים, ולכן השתמשתי בעותק אחד:\n${twice.join('\n')}`] : []),
   ].join('\n\n');
+}
+
+/** טיוטה שיצאה דלה */
+export function thinNote(d: Record<string, unknown>): string {
+  if (!d.thin) return '';
+  return `שימו לב: חסר בטיוטה הזו הרבה תוכן${d.refunded ? ', ולכן לא ספרתי אותה' : ''}. כדאי לשלוח את המסמכים החסרים או לפרט יותר, ואז לבקש ${d.refunded ? 'מסמך חדש' : 'להשלים אותה'}.`;
 }
 
 /** דברים שכדאי לבדוק בטיוטה, בהודעה נפרדת */
@@ -122,8 +133,9 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
       await sendText(chatId, 'הקובץ מוכן, אבל השליחה לכאן נכשלה.', [[{ text: 'לשלוח שוב', data: `re:${id}` }]]);
       return;
     }
-    const points = kind === 'draft' ? [sourceNotes(data), openPoints(data)].filter(Boolean).join('\n\n') : '';
-    if (points && (await allowed())) await sendText(chatId, points);
+    for (const note of [usedNotes(data), kind === 'draft' ? [thinNote(data), openPoints(data)].filter(Boolean).join('\n\n') : '']) {
+      if (note && (await allowed())) await sendText(chatId, note);
+    }
     if (isGuest(uid)) {
       const left = await checkUnit(key.orgId, uid, 'edits').then((x) => x.left ?? 0, () => 0);
       await sendText(

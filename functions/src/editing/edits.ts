@@ -8,8 +8,8 @@ import { db, FieldValue } from '../lib/firebase';
 import { getMember, parse, requireUser } from '../lib/guard';
 import { canEditCase, TRACKS, type Track } from '../lib/roles';
 import { claim, PROCESS_OPTS, projectId } from '../documents/pipeline';
-import { planEdits } from './agent';
-import { loadSources } from '../drafting/sources';
+import { MAX_SOURCES, planEdits } from './agent';
+import { loadSources, sourceRecord } from '../drafting/sources';
 import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
@@ -71,7 +71,7 @@ async function caseSources(casePath: string, src: Source) {
   const ids = [...docs.docs].sort((a, b) => at(b) - at(a)).map((d) => d.id).filter((x) => x !== origin.documentId);
   const target = origin.targetId && ids.includes(origin.targetId) ? origin.targetId : undefined;
   const picked = [...(target ? [target] : []), ...ids.filter((x) => x !== target)].slice(0, MAX_CASE_DOCS);
-  return (await loadSources(casePath, picked, target)).sources;
+  return loadSources(casePath, picked, target);
 }
 
 /** עריכה של עריכה: חוזרים אחורה עד הטיוטה או הקובץ המקורי */
@@ -181,7 +181,7 @@ export const onEditRequested = onDocumentCreated(
       if (req.applyComments && !req.instructions && !userComments.some((c) => !c.system)) throw new Error('no-comments');
       // מסמכי התיק נכנסים רק לבקשה שהמשתמש כתב בעצמו, כולל מסמכים שנוספו אחרי הטיוטה.
       // הערות שבקובץ יכולות להיות של הצד השני, ולכן ביצוע הערות לא מקבל את חומר התיק
-      const sources = req.instructions && !req.applyComments ? await caseSources(casePath, req.source) : [];
+      const loaded = req.instructions && !req.applyComments ? await caseSources(casePath, req.source) : null;
       const plan = await planEdits(projectId(), {
         track,
         docTitle: src.name,
@@ -190,7 +190,7 @@ export const onEditRequested = onDocumentCreated(
         userComments,
         instructions: req.instructions,
         withComments: req.withComments,
-        sources,
+        sources: loaded?.sources ?? [],
       });
       const result = await applyEdits(
         buf,
@@ -208,6 +208,7 @@ export const onEditRequested = onDocumentCreated(
       const failedInserts = new Set<unknown>(result.failedInserts.map((f) => f.insert));
       await ref.update({
         status: 'ready',
+        ...(loaded ? sourceRecord(loaded, MAX_SOURCES) : {}),
         summary: plan.summary.slice(0, 2000),
         changes: [
           ...plan.edits.map((e) => ({
