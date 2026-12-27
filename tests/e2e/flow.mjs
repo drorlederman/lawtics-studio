@@ -242,6 +242,8 @@ console.log('ניסוח');
     d = (await ref.get()).data() ?? {};
   }
   assert.equal(d.status, 'ready', JSON.stringify(d));
+  assert.equal(d.review?.done, true, 'הטיוטה עברה סבב ביקורת');
+  assert.equal(d.stage, undefined);
   const [exists] = await getStorage().bucket().file(d.docxPath).exists();
   assert.ok(exists);
   const [docxBuf] = await getStorage().bucket().file(d.docxPath).download();

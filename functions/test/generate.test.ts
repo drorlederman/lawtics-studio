@@ -5,16 +5,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 vi.mock('../src/lib/usage', () => ({ trackModelUsage: vi.fn(async () => undefined) }));
+import { reviewOutput, writeOutput } from '../src/drafting/review';
 import { generate } from '../src/lib/generate';
+import { withDraftModel } from '../src/lib/models';
 import { trackModelUsage } from '../src/lib/usage';
 
 /** שרת שמחזיר תשובות מוכנות לפי הסדר, דרך ה-SDK האמיתי */
 type Reply = { text: string; stop?: string; hang?: boolean } | { status: number };
 let server: Server;
 let calls = 0;
-async function run(replies: Reply[], budgetMs = 5000) {
+let bodies: string[] = [];
+async function run(replies: Reply[], budgetMs = 5000, fn?: (client: Anthropic) => Promise<unknown>) {
   calls = 0;
-  server = createServer((_, res) => {
+  bodies = [];
+  server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    bodies.push(body);
     const r = replies[Math.min(calls++, replies.length - 1)];
     if ('status' in r) return void res.writeHead(r.status, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"x","message":"סוד"}}');
     const ev = (type: string, d: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`);
@@ -30,11 +37,13 @@ async function run(replies: Reply[], budgetMs = 5000) {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const client = new Anthropic({ apiKey: 'x', maxRetries: 0, baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+  if (fn) return fn(client);
   return generate(client, { model: 'x', system: 's', prompt: 'p', schema: z.object({ a: z.string() }) }, budgetMs);
 }
 afterEach(() => {
   server.closeAllConnections();
   server.close();
+  vi.unstubAllEnvs();
   vi.mocked(trackModelUsage).mockClear();
 });
 
@@ -54,6 +63,33 @@ describe('generate', () => {
   it('tries again after a temporary error or a broken answer', async () => {
     await expect(run([{ status: 529 }, { text: 'לא מבנה' }, { text: '{"a":"ב"}' }])).resolves.toEqual({ a: 'ב' });
     expect(calls).toBe(3);
+  });
+  it('tries again when the output never matched the schema', async () => {
+    await expect(run([{ text: '{"a":"חת', stop: 'schema_enforcement_failed' }, { text: '{"a":"ב"}' }])).resolves.toEqual({ a: 'ב' });
+    expect(calls).toBe(2);
+  });
+  it('moves to the fallback model only when the draft model is not enabled', async () => {
+    vi.stubEnv('DRAFT_MODEL', 'claude-opus-5-6');
+    vi.stubEnv('FALLBACK_MODEL', 'claude-opus-5-5');
+    const schema = z.object({ a: z.string() });
+    const write = (client: Anthropic) => withDraftModel((model) => generate(client, { model, system: 's', prompt: 'p', schema }));
+    await expect(run([{ status: 403 }, { text: '{"a":"ב"}' }], 5000, write)).resolves.toEqual({ a: 'ב' });
+    expect(bodies.map((b) => JSON.parse(b).model)).toEqual(['claude-opus-5-6', 'claude-opus-5-5']);
+    await expect(run([{ status: 429 }], 5000, write)).rejects.toMatchObject({ code: 'model-quota' });
+    expect(calls).toBe(1);
+  });
+  it('writing and reviewing send the same cached prefix, system and output format', async () => {
+    const schemas = [writeOutput, reviewOutput];
+    const empty = { fixes: [], header: null, citationsAdded: [], citationsRemoved: [], issuesAdded: [], issuesResolved: [] };
+    await run([{ text: JSON.stringify({ draft: null, review: empty }) }], 5000, (client) => generate(client, { model: 'x', system: 's', shared: 'חומר', prompt: 'א', schema: schemas[1] }));
+    const second = JSON.parse(bodies[0]);
+    server.close();
+    const draft = { caption: { court: '', caseNumber: '', extraLines: [], sideA: [], sideB: [] }, title: '', intro: [], sections: [], signature: { name: '', title: '', role: '' }, citations: [], openIssues: [] };
+    await run([{ text: JSON.stringify({ draft, review: null }) }], 5000, (client) => generate(client, { model: 'x', system: 's', shared: 'חומר', prompt: 'ב', schema: schemas[0] }));
+    const first = JSON.parse(bodies[0]);
+    expect(first.output_config).toEqual(second.output_config);
+    expect(first.messages[0].content[0]).toEqual({ type: 'text', text: 'חומר', cache_control: { type: 'ephemeral' } });
+    expect(first.messages[0].content[0]).toEqual(second.messages[0].content[0]);
   });
   it('does not retry a refusal, a quota or a bad request, and leaks no text', async () => {
     await expect(run([{ text: '', stop: 'refusal' }])).rejects.toMatchObject({ code: 'refused' });

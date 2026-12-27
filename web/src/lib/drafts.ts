@@ -30,6 +30,10 @@ export interface DraftDoc {
   instructions: string;
   sourceDocIds: string[];
   status: DraftStatus;
+  /** השלב בתוך processing, אחרי שהטיוטה נכתבה */
+  stage?: 'review-queued' | 'review';
+  /** חסר בטיוטות שנכתבו לפני שהיה סבב ביקורת */
+  review?: { done: boolean; changes: string[] };
   draft?: DraftBody;
   docxPath?: string;
   processingError?: string;

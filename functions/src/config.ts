@@ -32,4 +32,10 @@ export const CLASSIFY_MODEL = defineString('CLASSIFY_MODEL', { default: 'claude-
 export const REDACT_MODEL = defineString('REDACT_MODEL', { default: 'claude-opus-5-5' });
 
 /** מודל הניסוח (לפי האפיון: Claude Opus לניסוח ולבדיקה) */
-export const DRAFT_MODEL = defineString('DRAFT_MODEL', { default: 'claude-opus-5-5' });
+export const DRAFT_MODEL = defineString('DRAFT_MODEL', { default: 'claude-opus-5-6' });
+
+/**
+ * המודל שממשיכים איתו כשמודל הניסוח לא מופעל. Opus 5.6 מחזיר 403 ב-Vertex עד שמפעילים בפרויקט שיתוף נתונים
+ * (שמירה ל-30 יום), ולכן Opus 5.5, שלא דורש זאת. גם המודל המהיר חוזר אליו.
+ */
+export const FALLBACK_MODEL = defineString('FALLBACK_MODEL', { default: 'claude-opus-5-5' });
