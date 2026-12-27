@@ -1,8 +1,7 @@
 import { claude } from '../lib/claude';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { DRAFT_MODEL, isEmulator } from '../config';
 import type { Track } from '../lib/roles';
-import { trackModelUsage } from '../lib/usage';
+import { generate } from '../lib/generate';
 import { draftSchema, type Draft } from './schema';
 import { sourceBlock } from './sources';
 
@@ -35,6 +34,7 @@ export function systemPrompt(track: Track): string {
 - פתח כל טיעון עד הסוף: הטענה, העובדות שתומכות בה והמסמך שממנו הן לקוחות, הכלל המשפטי, היישום על המקרה, והמסקנה. נימוק של משפט אחד אינו טיעון.
 - במסמך שעונה לצד השני: הצג בקצרה ובהגינות כל טענה מהותית שלו, וענה עליה לגופה. אל תדלג על הטענות החזקות. הוסף טענות חלופיות כשהן מועילות.
 - בחר בעצמך את קו הטיעון הטוב ביותר לצד שעבורו נכתב המסמך, לפי החומר וההנחיות. בהחלטה שיפוטית הצג את טענות שני הצדדים והכרע בנימוק. החלטה טקטית שהמשתמש צריך לאשר נרשמת ב-openIssues, ולא כחלל ריק בטקסט.
+- היקף: עד כ-3,500 מילים, אלא אם ההנחיות מבקשות אחרת. עדיף פחות טענות, מפותחות היטב, ובלי חזרות.
 - פרט את הסעד המבוקש במדויק, כולל סעד חלופי כשמתאים.
 - גם כשחומר חסר, כתוב את כל מה שאפשר לבסס: המסגרת הנורמטיבית, המבחנים בדין והיישום על העובדות הידועות.
 
@@ -92,21 +92,7 @@ function emulatorDraft(i: DraftInput): Draft {
 
 export async function writeDraft(projectId: string, input: DraftInput): Promise<Draft> {
   if (isEmulator()) return emulatorDraft(input);
-  const client = await claude();
-  // טיוטה ארוכה: סטרימינג כדי לא להיתקע על זמן קצוב של בקשה
-  const stream = client.messages.stream({
-    model: DRAFT_MODEL.value(),
-    max_tokens: 24_000,
-    system: systemPrompt(input.track),
-    output_config: { effort: 'medium', format: zodOutputFormat(draftSchema) },
-    messages: [{ role: 'user', content: userPrompt(input) }],
-  });
-  const msg = await stream.finalMessage();
-  await trackModelUsage(DRAFT_MODEL.value(), msg.usage);
-  if (msg.stop_reason === 'refusal') throw new Error('draft-refused');
-  if (msg.stop_reason === 'max_tokens') throw new Error('draft-too-long');
-  const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
-  return draftSchema.parse(JSON.parse(text));
+  return await generate(await claude(), { model: DRAFT_MODEL.value(), system: systemPrompt(input.track), prompt: userPrompt(input), schema: draftSchema });
 }
 
 const GAP = /\[להשלמה[^\]]*\]/g;

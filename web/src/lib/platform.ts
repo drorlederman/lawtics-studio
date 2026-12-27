@@ -155,7 +155,7 @@ export interface PaymentReview {
   at: number | null;
 }
 export interface TrafficDetail {
-  events: { action: string; at: number | null }[];
+  events: { action: string; at: number | null; reason?: string }[];
   files: { type: string; size: number; pages: number | null; status: string; at: number | null }[];
 }
 

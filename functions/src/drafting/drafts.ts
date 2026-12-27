@@ -18,6 +18,8 @@ import { consumeUnit, isTrialOnly, refundThinDraft, refundUnit } from '../lib/qu
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
+import { GenerateError } from '../lib/generate';
+import { reportFailure } from '../lib/audit';
 import { loadSources, readText, sourceRecord } from './sources';
 import { deliverResult } from '../channels/deliver';
 import type { ChannelOrigin } from '../channels/store';
@@ -234,12 +236,13 @@ export const onDraftRequested = onDocumentCreated(
         processingStartedAt: FieldValue.delete(),
       });
     } catch (err) {
-      logger.error('drafting failed', { orgId, caseId, draftId, err: String(err) });
       const msg = String(err);
-      const code = err instanceof BudgetError ? 'budget' : msg.includes('sources-unread') ? 'sources-unread' : msg.includes('refused') ? 'refused' : msg.includes('too-long') ? 'too-long' : /429|quota exceeded/i.test(msg) ? 'model-quota' : 'failed';
+      logger.error('drafting failed', { orgId, caseId, draftId, err: msg });
+      const code = err instanceof BudgetError ? 'budget' : err instanceof GenerateError ? err.code : msg.includes('sources-unread') ? 'sources-unread' : 'failed';
       await ref
         .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
+      await reportFailure('draft', { orgId, caseId, uid: req.createdBy, id: draftId, code, err });
       await refundUnit(orgId, req.createdBy, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
     }
     await deliverResult('draft', { orgId, caseId }, draftId);

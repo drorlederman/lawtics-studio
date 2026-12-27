@@ -99,7 +99,7 @@ export const adminUserTraffic = onCall(callOpts(), async (req) => {
   await requirePlatformAdmin(req);
   const { uid } = parse(z.object({ uid: uidSchema }), req.data);
   const [audit, docs] = await Promise.all([
-    db.collectionGroup('audit').where('actorUid', '==', uid).orderBy('at', 'desc').limit(EVENTS).select('action', 'at').get(),
+    db.collectionGroup('audit').where('actorUid', '==', uid).orderBy('at', 'desc').limit(EVENTS).select('action', 'at', 'details.reason').get(),
     db
       .collectionGroup('documents')
       .where('uploadedBy', '==', uid)
@@ -109,7 +109,12 @@ export const adminUserTraffic = onCall(callOpts(), async (req) => {
       .get(),
   ]);
   return {
-    events: audit.docs.map((d) => ({ action: String(d.get('action') ?? ''), at: ms(d.get('at')) })),
+    events: audit.docs.map((d) => {
+      const action = String(d.get('action') ?? '');
+      // סיבה טכנית שהשרת כתב, רק בפעולות שנכשלו
+      const reason = action.endsWith('.failed') ? String(d.get('details.reason') ?? '') : '';
+      return { action, at: ms(d.get('at')), ...(reason ? { reason } : {}) };
+    }),
     files: docs.docs.map((d) => ({
       type: String(d.get('contentType') ?? ''),
       size: Number(d.get('size') ?? 0),

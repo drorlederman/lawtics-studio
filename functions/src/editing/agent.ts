@@ -1,8 +1,7 @@
 import { claude } from '../lib/claude';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
 import { DRAFT_MODEL, isEmulator } from '../config';
-import { trackModelUsage } from '../lib/usage';
+import { generate } from '../lib/generate';
 import type { Track } from '../lib/roles';
 import type { ExistingComment } from './comments';
 import { sourceBlock, type Source } from '../drafting/sources';
@@ -72,6 +71,7 @@ export function editSystemPrompt(i: Pick<EditInput, 'track' | 'withComments'>): 
 כללים:
 - ערוך רק מה שההנחיות מבקשות, או טעויות ברורות (כתיב, דקדוק, עקביות מונחים) אם ההנחיות מבקשות הגהה כללית. אל תשכתב מסמך שלם כשביקשו תיקון נקודתי.
 - כשמבקשים להשלים, להרחיב, לחזק או להוסיף תוכן: עשה זאת במלואו לפי <case_document>. החלף כל [להשלמה: ...] שאפשר למלא בטקסט משפטי מלא, והוסף סעיפים ב-inserts. פתח כל טיעון: הטענה, העובדות והמסמך שממנו הן לקוחות, הכלל המשפטי, היישום והמסקנה. ענה לטענות הצד השני אחת לאחת. הערת שוליים אינה תחליף לתוכן שביקשו.
+- היקף: עד כ-3,000 מילים של טקסט חדש בסבב אחד. אם נדרש יותר, בצע קודם את החשוב ביותר וכתוב ב-summary מה נשאר לסבב הבא.
 - כל שינוי הוא החלפה בתוך פסקה אחת: find הוא קטע מדויק מהטקסט של אותה פסקה, תו בתו, כולל רווחים וסימני פיסוק. השתמש בקטע הקצר ביותר שמזהה את המקום באופן חד-משמעי.
 - סעיף או פסקה חדשים נכנסים דרך inserts, לא כהמשך של פסקה קיימת. כל פסקה היא פריט נפרד.
 - num הוא המספר שהקורא רואה ליד הסעיף. כשהמשתמש כותב "סעיף 4" הוא מתכוון ל-num="4", לא ל-n. המספור אוטומטי: אל תכתוב מספר בתחילת סעיף חדש. בפסקה בלי num שהמספר שלה מוקלד בטקסט, המשך את המספור המוקלד.
@@ -135,20 +135,7 @@ function emulatorPlan(i: EditInput): EditPlan {
 
 export async function planEdits(projectId: string, input: EditInput): Promise<EditPlan> {
   if (isEmulator()) return emulatorPlan(input);
-  const client = await claude();
-  const stream = client.messages.stream({
-    model: DRAFT_MODEL.value(),
-    max_tokens: 24_000,
-    system: editSystemPrompt(input),
-    output_config: { effort: 'medium', format: zodOutputFormat(editPlanSchema) },
-    messages: [{ role: 'user', content: editUserPrompt(input) }],
-  });
-  const msg = await stream.finalMessage();
-  await trackModelUsage(DRAFT_MODEL.value(), msg.usage);
-  if (msg.stop_reason === 'refusal') throw new Error('edit-refused');
-  if (msg.stop_reason === 'max_tokens') throw new Error('edit-too-long');
-  const text = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
-  const plan = editPlanSchema.parse(JSON.parse(text));
+  const plan = await generate(await claude(), { model: DRAFT_MODEL.value(), system: editSystemPrompt(input), prompt: editUserPrompt(input), schema: editPlanSchema });
   if (!input.withComments) plan.comments = [];
   // רק הערות משתמש שבאמת נשלחו למודל יכולות להיסגר
   const allowed = new Set((input.userComments ?? []).filter((c) => !c.system).map((c) => c.id));
