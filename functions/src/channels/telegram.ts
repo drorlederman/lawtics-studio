@@ -154,6 +154,20 @@ export async function sendText(chatId: string, text: string, buttons?: Button[][
   });
 }
 
+/** טקסט שיכול לעבור את המגבלה של טלגרם: מחולק לכמה הודעות, בגבולות שורה */
+export function splitText(text: string, max = 4000): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const line of text.split('\n')) {
+    if (cur && cur.length + line.length + 1 > max) {
+      out.push(cur);
+      cur = '';
+    }
+    cur = cur ? `${cur}\n${line}` : line.slice(0, max);
+  }
+  return cur.trim() ? [...out, cur] : out;
+}
+
 /** הכפתורים הקבועים שמתחת לשדה הכתיבה */
 export async function sendMenu(chatId: string, text: string, labels: string[][]): Promise<void> {
   await api('sendMessage', {

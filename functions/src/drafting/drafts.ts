@@ -18,7 +18,7 @@ import { consumeUnit, isTrialOnly, refundThinDraft, refundUnit } from '../lib/qu
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
-import { cutTitles, loadSources, readText } from './sources';
+import { loadSources, readText, sourceRecord } from './sources';
 import { deliverResult } from '../channels/deliver';
 import type { ChannelOrigin } from '../channels/store';
 
@@ -150,7 +150,8 @@ export const onDraftRequested = onDocumentCreated(
       if (!canEditCase(member, access.get('role'))) throw new Error('requester lost access');
       const c = caseSnap.data() ?? {};
 
-      const { sources, unread } = await loadSources(casePath, req.sourceDocIds, req.targetDocId);
+      const loaded = await loadSources(casePath, req.sourceDocIds, req.targetDocId);
+      const { sources, unread } = loaded;
       if (!sources.length && unread.length) throw new Error('sources-unread');
 
       // פרופיל הסגנון של מבקש הטיוטה (אם בנה כזה וביקש להשתמש בו)
@@ -225,8 +226,7 @@ export const onDraftRequested = onDocumentCreated(
         status: 'ready',
         thin,
         refunded,
-        unreadSources: unread.slice(0, 30),
-        cutSources: cutTitles(sources, MAX_SOURCES).slice(0, 30),
+        ...sourceRecord(loaded, MAX_SOURCES),
         draft,
         docxPath,
         sourcesUsed: sources.length,
