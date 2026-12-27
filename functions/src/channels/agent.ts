@@ -744,7 +744,18 @@ async function showDocs(link: Link, c: CaseRef): Promise<void> {
   const last = link.last?.caseId === c.caseId && link.last.kind !== 'document' ? link.last : undefined;
   const made = last ? (await db.doc(`orgs/${c.orgId}/cases/${c.caseId}/${last.kind}s/${last.id}`).get()).data() : undefined;
   const used = made ? usedNotes(made) : '';
-  const parts = [`תיק: ${c.title}`, describeDocs(docs.all), ...(last && used ? [`בקובץ האחרון, "${last.name}":\n${used}`] : [])];
+  // מסמכים שנשלחו לתיק אחר לא משמשים כאן, וקל לחשוב שהם נעלמו
+  const others = (await listCases(link.uid)).cases.filter((x) => !sameCase(x, c));
+  const counts = await Promise.all(others.map((x) => db.collection(`orgs/${x.orgId}/cases/${x.caseId}/documents`).count().get()));
+  const elsewhere = others.map((x, i) => ({ title: x.title, n: counts[i].data().count })).filter((x) => x.n);
+  const parts = [
+    `תיק: ${c.title}`,
+    describeDocs(docs.all), 
+    ...(elsewhere.length
+      ? [`בתיקים אחרים יש עוד מסמכים, והם לא ישמשו בתיק הזה:\n${elsewhere.map((x) => `• ${x.title.slice(0, 80)}: ${x.n === 1 ? 'מסמך אחד' : `${x.n} מסמכים`}`).join('\n')}\nלמעבר ביניהם לוחצים "${MENU.cases}".`]
+      : []),
+    ...(last && used ? [`בקובץ האחרון, "${last.name}":\n${used}`] : []),
+  ];
   // הודעה עם המקלדת, כדי שכפתורים חדשים יופיעו גם בשיחות ישנות
   for (const t of splitText(parts.join('\n\n'))) await sendMenu(link.chatId, t, menuFor(link));
 }

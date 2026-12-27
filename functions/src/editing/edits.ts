@@ -12,6 +12,8 @@ import { MAX_SOURCES, planEdits } from './agent';
 import { loadSources, sourceRecord } from '../drafting/sources';
 import { applyEdits, readDocx } from './ooxml';
 import { errorDetail } from '../lib/models';
+import { GenerateError } from '../lib/generate';
+import { reportFailure } from '../lib/audit';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { requireQuota } from '../lib/quota';
 import { consumeUnit, refundUnit } from '../lib/quotas';
@@ -239,10 +241,10 @@ export const onEditRequested = onDocumentCreated(
     } catch (err) {
       logger.error('editing failed', { orgId, caseId, editId, err: String(err) });
       const msg = String(err);
-      const code = err instanceof BudgetError ? 'budget' : msg.includes('refused')
-        ? 'refused'
-        : msg.includes('too-long')
-          ? 'too-long'
+      const code = err instanceof BudgetError
+        ? 'budget'
+        : err instanceof GenerateError
+          ? err.code
           : msg.includes('too-large')
             ? 'too-large'
             : msg.includes('not a docx')
@@ -251,8 +253,9 @@ export const onEditRequested = onDocumentCreated(
                 ? 'no-comments'
                 : 'failed';
       await ref
-        .update({ status: 'failed', processingError: /429|quota exceeded/i.test(msg) ? 'model-quota' : code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
+        .update({ status: 'failed', processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
         .catch(() => undefined);
+      await reportFailure('edit', { orgId, caseId, uid: req.createdBy, id: editId, code, err });
       await refundUnit(orgId, req.createdBy, 'edits').catch((e) => logger.error('refund failed', { err: String(e) }));
     }
     await deliverResult('edit', { orgId, caseId }, editId);

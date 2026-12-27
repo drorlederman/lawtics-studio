@@ -390,6 +390,7 @@ function Details({ user, trial, self, onSaved, onClose }: { user: TrafficUser; t
                 {d.events.map((e, i) => (
                   <li key={i}>
                     {AUDIT_LABELS[e.action] ?? 'פעולה אחרת'} <span className="muted small">{fmtTime(e.at)}</span>
+                    {e.reason && <span className="small error"> סיבה: <bdi dir="ltr">{e.reason}</bdi></span>}
                   </li>
                 ))}
               </ul>

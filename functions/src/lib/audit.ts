@@ -1,5 +1,7 @@
 import type { Transaction } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions/v2';
 import { db, FieldValue } from './firebase';
+import { failureKind } from './generate';
 
 export type AuditAction =
   | 'org.created'
@@ -33,7 +35,9 @@ export type AuditAction =
   | 'channel.termsAccepted'
   | 'guest.claimed'
   | 'draft.sent'
-  | 'edit.sent';
+  | 'edit.sent'
+  | 'draft.failed'
+  | 'edit.failed';
 
 export interface AuditEvent {
   action: AuditAction;
@@ -60,4 +64,15 @@ export function writeAudit(orgId: string, event: AuditEvent, tx?: Transaction): 
     return;
   }
   return ref.set(data);
+}
+
+/** כישלון של טיוטה או עריכה, עם סיבה טכנית בלבד, כדי שמנהל המערכת יראה מה קרה בלי לראות תוכן */
+export async function reportFailure(kind: 'draft' | 'edit', f: { orgId: string; caseId: string; uid: string; id: string; code: string; err: unknown }): Promise<void> {
+  const why = failureKind(f.err);
+  await writeAudit(f.orgId, {
+    action: `${kind}.failed`,
+    actorUid: f.uid,
+    caseId: f.caseId,
+    details: { targetId: f.id, reason: why === 'internal' ? f.code : `${f.code}, ${why}` },
+  }).catch((e) => logger.error('failure report failed', { err: String(e).slice(0, 300) }));
 }

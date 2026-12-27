@@ -63,6 +63,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   'channel.termsAccepted': 'אישור תנאי השימוש בטלגרם',
   'draft.sent': 'שליחת טיוטה בטלגרם',
   'edit.sent': 'שליחת עריכה בטלגרם',
+  'draft.failed': 'טיוטה שנכשלה',
+  'edit.failed': 'עריכה שנכשלה',
 };
 
 export const AUDIT_GROUPS: Record<string, string[]> = {
