@@ -12,6 +12,8 @@ import { deleteGuest, sweepGuests } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
 import { checkUnit, countMessage, getTrial, getUserLimits, QuotaError } from '../lib/quotas';
 import { checkBudget, setUsageContext } from '../lib/usage';
+import { sideAnswer } from '../drafting/side';
+import { answer } from './ask';
 import { deliverResult, usedNotes } from './deliver';
 import { DOCX_MIME, fileType } from './files';
 import { createGuest, MAX_GUEST_CASES, newGuestCase, offerGuest, redeemCode, sendCode, sendQuota } from './guest';
@@ -112,6 +114,7 @@ const HOW = [
   '1. שולחים לכאן מסמכים או צילומים, והם נשמרים בתיק.',
   '2. כותבים איזה מסמך צריך, למשל: "צריך תשובה לתביעה".',
   '3. מקבלים קובץ Word. רוצים לשנות? כותבים מה, והתיקונים יסומנו בקובץ.',
+  '4. יש שאלה על הקובץ או על המסמכים? פשוט שואלים, למשל: "מטעם מי נכתבה התגובה?"',
   '',
   'לכל תיק יש מסמכים משלו, ורק הם משמשים לכתיבה בו.',
   'כל הפעולות נמצאות בכפתורים שלמטה, ואפשר גם לבקש במילים. למשל: "תעביר את כל המסמכים לתיק של דנה".',
@@ -579,6 +582,7 @@ async function onButton(id: string, link: Link, data: string): Promise<void> {
   }
   if (kind === 'go' && valid(a) && link.pending?.id === a) return startDraft(id, a, true);
   if (kind === 'any' && valid(a) && link.pending?.id === a) return startDraft(id, a, true, true);
+  if (kind === 'sd' && valid(a) && link.pending?.id === a && link.pending.sides?.[Number(b)]) return chooseSide(id, link, a, link.pending.sides[Number(b)]);
   if (kind === 'no' && valid(a) && link.pending?.id === a) {
     await patchLink(id, link.uid, { pending: FieldValue.delete() });
     await sendText(link.chatId, 'בסדר, לא הכנתי. אפשר לכתוב לי שוב מה צריך.');
@@ -604,7 +608,37 @@ async function onText(id: string, link: Link, text: string): Promise<void> {
   if (cmd) return command(id, link, cmd, text);
   const c = await currentCase(id, link);
   if (!c) return holdAndAsk(id, link, { text });
+  const p = link.pending;
+  const said = p?.sides && !p.waiting && !link.awaitingRequest && sameCase(p, c) ? sideAnswer(text, p.sides) : null;
+  if (p && said) return said.sure ? chooseSide(id, link, p.id, said.side) : confirmSide(id, link, p.id, said.side);
   return request(id, link, c, text);
+}
+
+/** נענתה השאלה מטעם מי לכתוב, ועכשיו מתחילים */
+async function chooseSide(id: string, link: Link, pendingId: string, side: string): Promise<void> {
+  if (await patchPending(id, link, pendingId, () => ({ 'pending.side': side }))) return startDraft(id, pendingId, true);
+  await sendText(link.chatId, 'הבקשה הזו כבר לא פעילה. אפשר לכתוב לי שוב מה צריך.');
+}
+
+/** נכתב צד שלא הוצע: מאשרים אותו בלחיצה לפני שמתחילים */
+async function confirmSide(id: string, link: Link, pendingId: string, side: string): Promise<void> {
+  let n = 0;
+  const ok = await patchPending(id, link, pendingId, (sides) => {
+    n = sides.length;
+    return { 'pending.sides': [...sides, side] };
+  });
+  if (ok) await sendText(link.chatId, `לכתוב את המסמך מטעם: ${side}?`, [[{ text: 'כן, להתחיל', data: `sd:${pendingId}:${n}` }, { text: 'לבטל', data: `no:${pendingId}` }]]);
+}
+
+/** עדכון הבקשה הממתינה, רק אם היא עדיין אותה בקשה ועדיין מחכה לתשובה מטעם מי לכתוב */
+async function patchPending(id: string, link: Link, pendingId: string, patch: (sides: string[]) => Record<string, unknown>): Promise<boolean> {
+  return db.runTransaction(async (tx) => {
+    const l = await tx.get(linkRef(id));
+    const sides = l.get('pending.sides') as string[] | undefined;
+    if (l.get('uid') !== link.uid || l.get('pending.id') !== pendingId || !sides) return false;
+    tx.update(l.ref, patch(sides));
+    return true;
+  });
 }
 
 /** פעולה מהתפריט. מגיעה מכפתור, מפקודה או מבקשה במילים (ואז text הוא הבקשה). */
@@ -764,6 +798,7 @@ async function request(id: string, link: Link, c: CaseRef, text: string): Promis
   const action = await routeText(text, last?.name ?? null, inBudget);
   if (action === 'draft') return proposeDraft(id, link, c, text);
   if (action === 'edit') return edit(id, link, c, text, false);
+  if (action === 'ask') return answer(id, link, c, text);
   if (action !== 'unclear') return command(id, link, action, text);
   const pid = randomBytes(6).toString('hex');
   await patchLink(id, link.uid, { pending: { id: pid, instructions: text, orgId: c.orgId, caseId: c.caseId } });

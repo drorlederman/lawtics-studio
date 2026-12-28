@@ -309,6 +309,11 @@ service cloud.firestore {
           allow read, write: if false;
         }
 
+        // שאלות ותשובות אחרונות מהבוט, לשאלות המשך: שרת בלבד, ונמחקות לבד
+        match /channelChats/{origin} {
+          allow read, write: if false;
+        }
+
         // עריכות של קבצי Word: נוצרות ומתעדכנות רק מהשרת
         match /edits/{editId} {
           allow read: if hasCaseAccess(orgId, caseId);

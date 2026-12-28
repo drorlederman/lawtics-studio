@@ -3,6 +3,7 @@ import { logger } from 'firebase-functions/v2';
 import { writeAudit } from '../lib/audit';
 import { db, FieldValue } from '../lib/firebase';
 import { checkUnit, isGuest } from '../lib/quotas';
+import { sideOf } from '../drafting/side';
 import type { UsedSource } from '../drafting/sources';
 import { caseFor, linkByOrigin, patchLink, siteUrl, telegramSettings, type CaseKey, type ChannelOrigin } from './store';
 import { MAX_SEND, sendFile, sendText } from './telegram';
@@ -29,7 +30,16 @@ export const fileName = (name: string) => `${name.replace(/[\\/:*?"<>|\p{Cc}]/gu
 export function caption(kind: 'draft' | 'edit', d: Record<string, unknown>, caseTitle: string): string {
   const title = caseTitle.slice(0, 120);
   if (kind === 'draft') {
-    return [`הטיוטה מוכנה: ${String(d.docType || 'מסמך משפטי').slice(0, 120)}`, `תיק: ${title}`, '', REMINDER, '', 'רוצים לשנות משהו? פשוט כתבו לי מה.'].join('\n');
+    const side = sideOf(d);
+    return [
+      `הטיוטה מוכנה: ${String(d.docType || 'מסמך משפטי').slice(0, 120)}`,
+      ...(side ? [`נכתבה מטעם: ${side}`] : []),
+      `תיק: ${title}`,
+      '',
+      REMINDER,
+      '',
+      'רוצים לשנות משהו, או לשאול על הטיוטה? פשוט כתבו לי.',
+    ].join('\n');
   }
   const applied = Number(d.applied ?? 0);
   const failed = Number(d.failedCount ?? 0);

@@ -18,6 +18,7 @@ export type AuditAction =
   | 'library.contributed'
   | 'case.viewed'
   | 'case.searched'
+  | 'case.asked'
   | 'document.uploaded'
   | 'document.copied'
   | 'document.downloaded'

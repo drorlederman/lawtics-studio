@@ -334,6 +334,17 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertFails(setDoc(doc(fs('editor'), `${casePath}/chunks/d1_0`), { docId: 'd1', text: 'x' }));
   });
 
+  it('שאלות ותשובות מהבוט: שרת בלבד, גם לשותפים בתיק', async () => {
+    const path = `${casePath}/channelChats/o1`;
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), path), { uid: 'editor', turns: [] });
+      await assertSucceeds(getDoc(doc(c.firestore(), path)));
+    });
+    for (const who of ['partner', 'editor', 'viewer']) await assertFails(getDoc(doc(fs(who), path)));
+    await assertFails(getDocs(collection(fs('editor'), `${casePath}/channelChats`)));
+    await assertFails(setDoc(doc(fs('editor'), path), { uid: 'editor', turns: [] }));
+  });
+
   it('פסיקה בתיק: עורך מוסיף ומאמת, צופה רק קורא', async () => {
     const col = collection(fs('editor'), `${casePath}/caselaw`);
     const manual = { citation: 'ע"פ 1234/20 פלוני נ\' מדינת ישראל', kind: 'case', source: 'manual', createdBy: 'editor' };

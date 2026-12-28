@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { caption, fileName, openPoints, REMINDER } from '../src/channels/deliver';
+import { sideAnswer, sideOf } from '../src/drafting/side';
 import { fileType } from '../src/channels/files';
 import { keywordRoute } from '../src/channels/route';
 import { SecretMissingError, SecretUnreadableError } from '../src/lib/secrets';
@@ -60,8 +61,38 @@ describe('keyword routing', () => {
     ['תכין לי ערר', false, 'draft'],
     ['כתב הגנה בבקשה', false, 'draft'],
     ['תודה רבה', true, 'unclear'],
+    ['מטעם מי נכתבה התגובה? מטעם התובעת (המבקשת) או מטעם המשיבה (הנתבעת)?', true, 'ask'],
+    ['כמה כסף ביקשו בתביעה?', false, 'ask'],
+    ['מה צריך לכתוב בערר?', false, 'draft'],
+    ['אפשר לקצר את הפתיחה?', true, 'edit'],
   ] as const)('%s (file: %s) -> %s', (text, hasFile, action) => {
     expect(keywordRoute(text, hasFile)).toBe(action);
+  });
+});
+
+describe('which side a document is written for', () => {
+  const sides = ['התובעת', 'הנתבעת'];
+  it.each([
+    ['מטעם הנתבעת', { side: 'הנתבעת', sure: true }],
+    ['תובעת.', { side: 'התובעת', sure: true }],
+    ['מטעם הצד השלישי', { side: 'הצד השלישי', sure: false }],
+    ['תתקן את שם הנתבעת', null],
+    ['הנתבעת לא שילמה לי כלום', null],
+    ['בשם הנתבעת תוסיף סעיף הוצאות', null],
+    ['עבור התיק הזה אני צריך סיכום קצר', null],
+    ['לא התובעת אלא הנתבעת', null],
+    ['למה לא הנתבעת?', null],
+    ['תודה', null],
+  ])('%s -> %s', (text, side) => {
+    expect(sideAnswer(text, sides)).toEqual(side);
+  });
+  it('is taken from the choice, then from the signature', () => {
+    const draft = { signature: { role: 'ב"כ המשיבה' } };
+    expect(sideOf({ side: 'המבקשת', draft })).toBe('המבקשת');
+    expect(sideOf({ draft })).toBe('המשיבה');
+    expect(sideOf({ draft: { signature: { role: 'ב"כ [להשלמה: הצד]' } } })).toBe('');
+    expect(sideOf({ draft: { signature: { role: 'שופט' } } })).toBe('');
+    expect(caption('draft', { docType: 'תגובה', draft }, 'תיק')).toContain('נכתבה מטעם: המשיבה');
   });
 });
 

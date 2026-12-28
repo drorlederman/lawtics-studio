@@ -109,7 +109,9 @@ async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs): Promise<Key
       head: ((await readText(`orgs/${p.orgId}/cases/${p.caseId}/generated/text/${x}.txt`).catch(() => null)) ?? '').slice(0, HEAD_CHARS),
     })),
   );
-  return findKeyDoc(p.instructions, heads);
+  const [found, c] = await Promise.all([findKeyDoc(p.instructions, heads), db.doc(`orgs/${p.orgId}/cases/${p.caseId}`).get()]);
+  // שופט לא כותב מטעם צד
+  return c.get('track') === 'judicial' ? { ...found, side: undefined, sides: undefined } : found;
 }
 
 /**
@@ -165,6 +167,18 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     }
     return;
   }
+  // מסמך מטעם הצד הלא נכון לא שווה כלום, ולכן שואלים לפני שמנצלים את המכסה. עד לתשובה לא ממשיכים לבד.
+  const sides = key.sides;
+  if (c && sides && !pending.side) {
+    const ask = await db.runTransaction(async (tx) => {
+      const cur = await tx.get(linkRef(id));
+      if (cur.get('uid') !== uid || cur.get('pending.id') !== pendingId || cur.get('pending.side')) return false;
+      tx.update(cur.ref, { 'pending.sides': sides, 'pending.waiting': false });
+      return true;
+    });
+    if (ask) await sendText(chatId, 'לפני שאני מתחיל: מטעם מי לכתוב את המסמך?\n\nבוחרים כאן, או כותבים. למשל: "מטעם הנתבעת".', [...sides.map((s, i) => [{ text: s, data: `sd:${pendingId}:${i}` }]), [{ text: 'לבטל', data: `no:${pendingId}` }]]);
+    return;
+  }
   const p = await claimPending(id, uid, pendingId);
   if (!p) return;
   if (!c) {
@@ -172,17 +186,19 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     return;
   }
   const target = key.targetId;
+  const side = p.side ?? key.side;
   const used = [...(target ? [target] : []), ...docs.ready.filter((x) => x !== target)].slice(0, MAX_SOURCES);
   try {
     const draftId = await createDraft(
       uid,
-      { orgId: p.orgId, caseId: p.caseId, sourceDocIds: used, ...(target ? { targetDocId: target } : {}), examples: [], instructions: p.instructions, useStyle: true },
+      { orgId: p.orgId, caseId: p.caseId, sourceDocIds: used, ...(target ? { targetDocId: target } : {}), examples: [], instructions: p.instructions, useStyle: true, ...(side ? { side } : {}) },
       { origin: l.link.origin },
     );
     await patchLink(id, uid, {
       working: { path: `orgs/${p.orgId}/cases/${p.caseId}/drafts/${draftId}`, at: FieldValue.serverTimestamp() },
     });
     const notes = [
+      ...(side ? [`אני כותב מטעם: ${side}.`] : []),
       ...(used.length ? [`\nהמסמכים שאני משתמש בהם:\n${listDocs(docs, used)}`] : []),
       ...(docs.ready.length > MAX_SOURCES ? [`בתיק יש ${docs.ready.length} מסמכים. אני משתמש ב-${MAX_SOURCES} האחרונים.`] : []),
       ...(docs.failed ? [`מסמכים שלא הצלחתי לקרוא ולא ייכללו: ${docs.failed}.`] : []),
