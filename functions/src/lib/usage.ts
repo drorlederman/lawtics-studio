@@ -222,7 +222,7 @@ export async function getLimits(): Promise<Limits> {
 }
 
 export class BudgetError extends Error {
-  constructor(public scope: 'global' | 'org' | 'user' | 'trial' | 'blocked') {
+  constructor(public scope: 'global' | 'org' | 'user' | 'trial' | 'trial-day' | 'blocked') {
     super(`budget-exceeded:${scope}`);
   }
 }
@@ -230,7 +230,9 @@ export class BudgetError extends Error {
 export const BUDGET_MESSAGES: Record<BudgetError['scope'], string> = {
   global: 'הגעתם לתקרת העלות החודשית של המערכת. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
   org: 'הארגון הגיע לתקרת העלות החודשית שלו. מנהל המערכת יכול להגדיל אותה במסך "שימוש ועלויות".',
-  trial: 'תקציב הניסיון החינמי נוצל. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
+  // תקרת המשתמש מתאפסת רק בתחילת החודש, והתקרה המשותפת מתאפסת כל יום
+  trial: 'הניסיון החינמי שלך לחודש הזה נוצל. אפשר להמשיך בתחילת החודש הבא, או לפנות ל-info@lawtics.co.il',
+  'trial-day': 'הניסיון החינמי עמוס היום. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
   blocked: 'השימוש שלך הושהה. אפשר לפנות ל-info@lawtics.co.il',
   user: 'הגעת לתקרת השימוש החודשית למשתמש. אפשר לפנות למנהל המערכת, או ל-info@lawtics.co.il',
 };
@@ -265,7 +267,7 @@ export async function checkBudget(orgId: string | undefined, uid: string | undef
   // בניסיון יש תקרה תמיד, גם לשימוש שלא שייך לארגון (סגנון וספרייה אישית). מכסה אישית גוברת.
   const onTrial = orgId ? org?.get('plan') === 'trial' : await isTrialOnly(uid);
   const paying = onTrial && (await isPaying(uid));
-  if (onTrial && !paying && Number(today?.get('trialUsd') ?? 0) >= trial.dailyUsd) throw new BudgetError('trial');
+  if (onTrial && !paying && Number(today?.get('trialUsd') ?? 0) >= trial.dailyUsd) throw new BudgetError('trial-day');
   // עלות החודש מהצ'אט האנונימי שממנו החשבון נפתח
   const carried = stats?.get('carried.month') === month ? Number(stats?.get('carried.usd') ?? 0) : 0;
   const mine = spent(user) + carried;

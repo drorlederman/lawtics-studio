@@ -28,7 +28,7 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
   await requirePlatformAdmin(req);
   await sweepGuests().catch(() => undefined);
   const month = monthKey();
-  const [accounts, stats, limits, usage, trial, trialOrgs, grants, subs, reviews] = await Promise.all([
+  const [accounts, stats, limits, usage, trial, trialOrgs, grants, subs, reviews, today] = await Promise.all([
     getAuth().listUsers(MAX_USERS),
     db.collection('userStats').orderBy('lastAt', 'desc').limit(MAX_USERS).get(),
     db.collection('userLimits').get(),
@@ -38,6 +38,7 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
     db.collection('userGrants').get(),
     db.collection('subscriptions').where('status', 'in', LIVE).select('uid', 'status').get(),
     db.collection('payments').where('needsReview', '==', true).limit(100).get(),
+    db.doc(`usage/${month}/days/${new Date().toISOString().slice(8, 10)}`).get(),
   ]);
   // מי חבר בארגון בניסיון (לא אנונימי)
   const personal = trialOrgs.docs.filter((o) => o.get('kind') !== 'guest');
@@ -83,7 +84,7 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
     ...stats.docs.filter((d) => isGuest(d.id) && d.get('claimed') !== true).map((d) => row(d.id, { email: null, joinedAt: null, lastSignIn: null, disabled: false })),
   ].sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   // בלי מייל אי אפשר לפתוח חשבון דרך הבוט, ולכן המסך מתריע
-  return { month, trial, users, mailReady: await mailReady(), review: reviews.docs.map((d) => ({
+  return { month, trial, trialTodayUsd: Number(today.get('trialUsd') ?? 0), users, mailReady: await mailReady(), review: reviews.docs.map((d) => ({
     id: d.id,
     uid: String(d.get('uid')),
     amountIls: Number(d.get('amountIls')),

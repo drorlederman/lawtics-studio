@@ -159,7 +159,7 @@ export interface TrafficDetail {
   files: { type: string; size: number; pages: number | null; status: string; at: number | null }[];
 }
 
-export const adminTraffic = call<Record<string, never>, { month: string; trial: TrialSettings; users: TrafficUser[]; truncated: boolean; mailReady: boolean; review: PaymentReview[] }>('adminTraffic');
+export const adminTraffic = call<Record<string, never>, { month: string; trial: TrialSettings; trialTodayUsd: number; users: TrafficUser[]; truncated: boolean; mailReady: boolean; review: PaymentReview[] }>('adminTraffic');
 export const adminUserTraffic = call<{ uid: string }, TrafficDetail>('adminUserTraffic');
 export const adminSetUserLimits = call<UserLimits & { uid: string }, { ok: true }>('adminSetUserLimits');
 export const adminEndTrial = call<{ uid: string }, { ok: true }>('adminEndTrial');
@@ -169,3 +169,6 @@ export const userLabel = (u: Pick<TrafficUser, 'uid' | 'email' | 'guest'>) => (u
 /** המכסה שחלה בפועל. null = בלי הגבלה */
 export const limitFor = (u: Pick<TrafficUser, 'trial' | 'limits' | 'granted'>, trial: TrialSettings, unit: Unit) =>
   u.trial ? (u.limits[unit] ?? trial[unit]) + u.granted[unit] : u.limits[unit];
+/** תקרת העלות החודשית שחלה בפועל. null = ברירת המחדל הכללית */
+export const costLimitFor = (u: Pick<TrafficUser, 'trial' | 'paid' | 'limits'>, trial: TrialSettings) =>
+  u.limits.monthlyUsd ?? (u.trial ? (u.paid ? trial.paidUserUsd : trial.userUsd) : null);
