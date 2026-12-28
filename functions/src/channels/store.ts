@@ -40,6 +40,9 @@ export interface PendingDraft extends CaseKey {
   missing?: string;
   /** המשתמש ביקש להמשיך גם בלי המסמך החסר */
   anyway?: boolean;
+  /** לא ברור מטעם מי לכתוב: הצדדים שהוצעו, ומה שנבחר */
+  sides?: string[];
+  side?: string;
 }
 export interface HeldFile {
   id: string;

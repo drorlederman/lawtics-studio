@@ -103,6 +103,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   edit: 'עריכה וסימון שינויים',
   style: 'פרופיל סגנון',
   library: 'ספריות דוגמאות',
+  question: 'שאלות על התיק',
 };
 
 export const adminUsage = call<{ month?: string }, UsageReport>('adminUsage');

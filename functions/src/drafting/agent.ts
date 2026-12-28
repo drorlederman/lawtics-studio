@@ -10,6 +10,8 @@ import { sourceBlock } from './sources';
 export interface DraftInput {
   track: Track;
   docType: string;
+  /** מטעם מי לכתוב, אם נקבע */
+  side?: string;
   instructions: string;
   caseInfo: Record<string, unknown>;
   sources: Array<{ title: string; docType?: string; text: string; target?: boolean }>;
@@ -52,8 +54,14 @@ export function systemPrompt(track: Track): string {
 }
 
 export function userPrompt(i: DraftInput): string {
+  const side = i.side
+    ? [`המסמך נכתב מטעם: ${i.side}. כל הטיעונים, הסעדים והחתימה הם של הצד הזה, אלא אם הנחיות המשתמש אומרות אחרת במפורש.`]
+    : i.track === 'judicial'
+      ? []
+      : ['אם ההנחיות והחומר לא מכריעים מטעם איזה צד נכתב המסמך, בחר את הסביר ביותר וציין את הבחירה ב-openIssues.'];
   const parts = [
     `סוג המסמך המבוקש: ${i.docType}`,
+    ...side,
     `פרטי התיק:\n${JSON.stringify(i.caseInfo, null, 2)}`,
   ];
   if (i.sources.length) {

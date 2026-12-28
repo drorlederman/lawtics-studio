@@ -38,6 +38,7 @@ interface DraftRequest {
   examples: Array<z.infer<typeof exampleRef>>;
   instructions: string;
   useStyle?: boolean;
+  side?: string;
 }
 
 const draftInput = z.object({
@@ -49,6 +50,8 @@ const draftInput = z.object({
   examples: z.array(exampleRef).max(5).default([]),
   instructions: z.string().trim().max(5000).default(''),
   useStyle: z.boolean().default(true),
+  /** מטעם מי לכתוב, אם נקבע לפני הכתיבה */
+  side: z.string().trim().max(60).optional(),
 });
 
 /** בקשת ניסוח: נשמרת כרשומה בתיק, והסוכן רץ ברקע (הטריגר למטה) */
@@ -93,6 +96,7 @@ export async function createDraft(uid: string, input: z.infer<typeof draftInput>
     examples: input.examples,
     instructions: input.instructions,
     useStyle: input.useStyle,
+    ...(input.side ? { side: input.side } : {}),
     ...(channel ? { channel } : {}),
     status: 'queued',
     createdAt: FieldValue.serverTimestamp(),
@@ -164,6 +168,7 @@ async function gather(k: Keys, req: DraftRequest, c: FirebaseFirestore.DocumentD
     styleProfile,
     track: req.track,
     docType: req.docType,
+    side: req.side,
     instructions: req.instructions,
     caseInfo: {
       title: c.title,

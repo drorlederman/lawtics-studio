@@ -19,7 +19,7 @@ import { getTrial, getUserLimits, isGuest, isTrialOnly } from './quotas';
  * byFeature.{feature}.{calls,costUsd}
  */
 
-export type Feature = 'documents' | 'draft' | 'detect' | 'edit' | 'style' | 'library';
+export type Feature = 'documents' | 'draft' | 'detect' | 'edit' | 'style' | 'library' | 'question';
 
 export interface UsageCtx {
   orgId?: string;
