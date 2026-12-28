@@ -12,7 +12,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 export const REMINDER = 'המסמך נכתב בבינה מלאכותית ואינו ייעוץ משפטי. האחריות לבדוק אותו עם עורך דין לפני שימוש היא שלך.';
 
 const FAILURES: Record<string, string> = {
-  budget: 'תקציב השימוש נגמר כרגע. אפשר לנסות שוב מחר, או לפנות ל-info@lawtics.co.il',
+  budget: 'תקציב השימוש נוצל, ולכן עצרתי. הבקשה לא נספרה. אפשר לפנות ל-info@lawtics.co.il',
   refused: 'לא הצלחתי להכין את המסמך הזה. אפשר לנסח את הבקשה אחרת.',
   'too-long': 'זה יצא ארוך מדי בשביל בקשה אחת, ולכן עצרתי. אפשר לבקש דבר ממוקד יותר, או לחלק את התיקונים לכמה הודעות. הבקשה הזו לא נספרה.',
   'model-quota': 'המערכת עמוסה עכשיו. כדאי לנסות שוב בעוד כמה דקות.',

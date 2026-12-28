@@ -708,6 +708,21 @@ console.log('טלגרם');
   await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2 }, adminToken);
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   await until(has('להכין מסמך חדש?'), 'מכסה שהוגדלה');
+  // תקרת העלות: ההודעה אומרת מתי באמת אפשר להמשיך
+  const tryDraft = async () => {
+    await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+    const b = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((x) => x.callback_data.startsWith('go:'));
+    await press(ANON, b.callback_data);
+  };
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2, monthlyUsd: 0 }, adminToken);
+  await tryDraft();
+  assert.ok(!(await until(has('לחודש הזה נוצל'), 'תקרה חודשית')).text.includes('מחר'));
+  await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2 }, adminToken);
+  await call('adminSetTrial', { ...trial, dailyUsd: 0 }, adminToken);
+  await tryDraft();
+  await until(has('לנסות שוב מחר'), 'תקרה יומית משותפת');
+  assert.equal(typeof (await call('adminTraffic', {}, adminToken)).trialTodayUsd, 'number');
+  await call('adminSetTrial', trial, adminToken);
   await call('adminSetUserLimits', { uid: adminUid, ...limits, drafts: 0 }, adminToken);
   await rejects(call('requestDraft', { orgId, caseId, instructions: 'ערר על החלטת שחרור, בדיקת מכסה' }, adminToken), 'RESOURCE_EXHAUSTED', 'מכסה אישית נאכפת גם באתר');
   await call('adminSetUserLimits', { uid: adminUid, ...limits }, adminToken);

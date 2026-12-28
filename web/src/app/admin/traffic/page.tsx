@@ -14,7 +14,7 @@ import {
   fmtDate,
   fmtNum,
   fmtUsd,
-  limitFor,
+  costLimitFor, limitFor,
   userLabel,
   type PaymentReview,
   type TrafficDetail,
@@ -70,7 +70,7 @@ function useSave() {
   return { busy, save, status };
 }
 
-function TrialForm({ trial, onSaved }: { trial: TrialSettings; onSaved: () => void }) {
+function TrialForm({ trial, todayUsd, onSaved }: { trial: TrialSettings; todayUsd: number; onSaved: () => void }) {
   const { busy, save, status } = useSave();
   const [enabled, setEnabled] = useState(trial.enabled);
   const keys = [...UNITS, 'userUsd', 'paidUserUsd', 'dailyUsd'] as const;
@@ -88,6 +88,10 @@ function TrialForm({ trial, onSaved }: { trial: TrialSettings; onSaved: () => vo
       <h2 id="trial-h">ניסיון חינמי</h2>
       <p className="muted small" style={{ margin: 0 }}>
         חל על מי שמשתמש בבוט בלי חשבון, ועל מי שפתח חשבון דרך הבוט עד שמסיימים לו את הניסיון. המכסות הן לכל תקופת הניסיון.
+      </p>
+      <p className={todayUsd >= trial.dailyUsd ? 'error' : 'small'} style={{ margin: 0 }}>
+        היום נוצלו {fmtUsd(todayUsd)} מתוך {fmtUsd(trial.dailyUsd)} לכל המשתמשים בניסיון.
+        {todayUsd >= trial.dailyUsd && ' הבוט עצר אותם עד מחר.'}
       </p>
       <form className="stack" onSubmit={onSubmit}>
         <label className="check">
@@ -402,6 +406,11 @@ function Details({ user, trial, self, onSaved, onClose }: { user: TrafficUser; t
   );
 }
 
+const overCost = (u: TrafficUser, trial: TrialSettings) => {
+  const l = costLimitFor(u, trial);
+  return l !== null && u.costUsd >= l;
+};
+
 function Traffic() {
   const { platformAdmin, user: me } = useAuth();
   const [r, setR] = useState<Awaited<ReturnType<typeof adminTraffic>>>();
@@ -426,6 +435,7 @@ function Traffic() {
   const rows = useMemo(() => {
     if (!r) return [];
     const full = (u: TrafficUser) =>
+      overCost(u, r.trial) ||
       UNITS.some((k) => {
         const l = limitFor(u, r.trial, k);
         return l !== null && u.used[k] >= l;
@@ -460,7 +470,7 @@ function Traffic() {
           )}
           {r.review.length > 0 && <Review items={r.review} users={r.users} onSaved={reload} />}
           <PlansForm />
-          <TrialForm trial={r.trial} onSaved={reload} />
+          <TrialForm trial={r.trial} todayUsd={r.trialTodayUsd} onSaved={reload} />
           {selected && (
             <Details key={selected.uid} user={selected} trial={r.trial} self={selected.uid === me?.uid} onSaved={reload} onClose={() => setOpen(undefined)} />
           )}
@@ -517,7 +527,10 @@ function Traffic() {
                             </td>
                           );
                         })}
-                        <td data-label="עלות החודש">{fmtUsd(u.costUsd)}</td>
+                        <td data-label="עלות החודש">
+                          {costLimitFor(u, r.trial) === null ? fmtUsd(u.costUsd) : <>{fmtUsd(u.costUsd)} מתוך {fmtUsd(costLimitFor(u, r.trial)!)}</>}
+                          {overCost(u, r.trial) && <span className="badge badge-danger">נעצר</span>}
+                        </td>
                         <td>
                           <button className="btn btn-secondary" onClick={() => setOpen(u.uid)} aria-label={`פירוט ומכסה: ${userLabel(u)}`}>
                             פירוט ומכסה
