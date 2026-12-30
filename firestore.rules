@@ -258,7 +258,8 @@ service cloud.firestore {
         allow create, delete: if false;
         allow update: if canEditCase(orgId, caseId)
           && onlyChanges(['title', 'field', 'tags', 'parties', 'caseNumber', 'court',
-                          'judge', 'deadlines', 'status', 'clientId', 'notes', 'updatedAt']);
+                          'judge', 'deadlines', 'status', 'clientId', 'notes', 'represents', 'updatedAt'])
+          && isString(request.resource.data.get('represents', ''), 100);
 
         match /access/{accessUid} {
           // משתמש רואה את ההרשאה שלו; אחראי תיק רואה את כל ההרשאות

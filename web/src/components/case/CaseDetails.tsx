@@ -63,6 +63,11 @@ function View({ c, clientName }: { c: CaseDoc; clientName?: string }) {
       </section>
       <section className="card">
         <h2>צדדים</h2>
+        {c.represents && (
+          <p>
+            טיוטות נכתבות מטעם: <strong>{c.represents}</strong>
+          </p>
+        )}
         {c.parties?.length ? (
           <ul className="plain-list">
             {c.parties.map((p, i) => (
@@ -106,6 +111,7 @@ function Editor({ c, onDone }: { c: CaseDoc; onDone: (patch: Partial<CaseDoc>) =
   const [status, setStatus] = useState(c.status === 'closed' ? 'closed' : 'open');
   const [parties, setParties] = useState(c.parties?.length ? c.parties : [{ name: '', role: '' }]);
   const [deadlines, setDeadlines] = useState<Deadline[]>(c.deadlines?.length ? c.deadlines : []);
+  const [represents, setRepresents] = useState(c.represents ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -127,6 +133,7 @@ function Editor({ c, onDone }: { c: CaseDoc; onDone: (patch: Partial<CaseDoc>) =
       notes: notes.trim(),
       status,
       parties: parties.filter((p) => p.name.trim()).map((p) => ({ name: p.name.trim(), role: p.role.trim() })),
+      represents: represents.trim(),
       deadlines: deadlines.filter((d) => d.date && d.title.trim()).map((d) => ({ date: d.date, title: d.title.trim() })),
     };
     try {
@@ -208,6 +215,12 @@ function Editor({ c, onDone }: { c: CaseDoc; onDone: (patch: Partial<CaseDoc>) =
         <button type="button" className="link-btn" onClick={() => setParties([...parties, { name: '', role: '' }])}>
           + הוספת צד
         </button>
+        {c.track !== 'judicial' && (
+          <label className="field">
+            <span>את מי אתם מייצגים? הטיוטות ייכתבו מטעם הצד הזה</span>
+            <input placeholder="למשל: התובעת (רות כהן)" value={represents} onChange={(e) => setRepresents(e.target.value)} maxLength={100} />
+          </label>
+        )}
       </fieldset>
 
       <fieldset className="fieldset">

@@ -23,7 +23,7 @@ export class GenerateError extends Error {
   }
 }
 
-function toError(err: unknown): GenerateError {
+export function toError(err: unknown): GenerateError {
   if (err instanceof GenerateError) return err;
   const status = (err as { status?: number }).status;
   if (modelBlocked(err)) return new GenerateError('failed', MODEL_BLOCKED);

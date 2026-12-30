@@ -15,7 +15,7 @@ import { getOrgTemplate } from './template';
 import { citationKey } from './citations';
 import { profileToPrompt, type StyleProfile } from './style';
 import { requireQuota } from '../lib/quota';
-import { consumeUnit, isTrialOnly, refundThinDraft, refundUnit } from '../lib/quotas';
+import { consumeUnit, isTrialOnly, refundThinDraft, refundUnit, refundWrongSide } from '../lib/quotas';
 import { detectDocType } from './detect';
 import { BudgetError, checkBudget, requireBudget, setUsageContext } from '../lib/usage';
 import { errorDetail } from '../lib/models';
@@ -51,7 +51,7 @@ const draftInput = z.object({
   instructions: z.string().trim().max(5000).default(''),
   useStyle: z.boolean().default(true),
   /** מטעם מי לכתוב, אם נקבע לפני הכתיבה */
-  side: z.string().trim().max(60).optional(),
+  side: z.string().trim().max(100).optional(),
 });
 
 /** בקשת ניסוח: נשמרת כרשומה בתיק, והסוכן רץ ברקע (הטריגר למטה) */
@@ -80,6 +80,8 @@ export async function createDraft(uid: string, input: z.infer<typeof draftInput>
     throw new HttpsError('invalid-argument', 'כתבו בשדה "מה צריך לנסח?" איזה מסמך צריך');
   }
   const track: Track = TRACKS.includes(caseSnap.get('track')) ? caseSnap.get('track') : 'private';
+  // הצד שנקבע לתיק בשיחה עם הבוט תקף גם לטיוטות מהאתר
+  const side = track === 'judicial' ? '' : input.side || String(caseSnap.get('represents') ?? '');
   await requireQuota(uid, 'draft');
   await requireBudget(input.orgId, uid);
   await consumeUnit(input.orgId, uid, 'drafts');
@@ -96,7 +98,7 @@ export async function createDraft(uid: string, input: z.infer<typeof draftInput>
     examples: input.examples,
     instructions: input.instructions,
     useStyle: input.useStyle,
-    ...(input.side ? { side: input.side } : {}),
+    ...(side ? { side } : {}),
     ...(channel ? { channel } : {}),
     status: 'queued',
     createdAt: FieldValue.serverTimestamp(),
@@ -184,16 +186,20 @@ async function gather(k: Keys, req: DraftRequest, c: FirebaseFirestore.DocumentD
   return { loaded, input };
 }
 
+class WrongSideError extends Error {}
+
 async function failDraft(k: Keys, uid: string, err: unknown) {
   const msg = String(err);
   logger.error('drafting failed', { ...k, err: msg });
-  const code = err instanceof BudgetError ? 'budget' : err instanceof GenerateError ? err.code : msg.includes('sources-unread') ? 'sources-unread' : 'failed';
+  const wrong = err instanceof WrongSideError;
+  const refunded = wrong && (await refundWrongSide(k.orgId, uid).catch(() => false));
+  const code = err instanceof BudgetError ? 'budget' : err instanceof GenerateError ? err.code : wrong ? 'wrong-side' : msg.includes('sources-unread') ? 'sources-unread' : 'failed';
   await db
     .doc(`${casePathOf(k)}/drafts/${k.draftId}`)
-    .update({ status: 'failed', stage: FieldValue.delete(), processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete() })
+    .update({ status: 'failed', stage: FieldValue.delete(), processingError: code, processingErrorDetail: errorDetail(err), processingStartedAt: FieldValue.delete(), ...(wrong ? { draft: FieldValue.delete(), refunded } : {}) })
     .catch(() => undefined);
   await reportFailure('draft', { orgId: k.orgId, caseId: k.caseId, uid, id: k.draftId, code, err });
-  await refundUnit(k.orgId, uid, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
+  if (!wrong) await refundUnit(k.orgId, uid, 'drafts').catch((e) => logger.error('refund failed', { err: String(e) }));
   await deliverResult('draft', { orgId: k.orgId, caseId: k.caseId }, k.draftId);
 }
 
@@ -264,14 +270,18 @@ export const onDraftWritten = onDocumentUpdated(
     try {
       const c = await authorize(k, req.createdBy);
       let draft = req.draft;
+      let wrongSide = false;
       let review: { done: boolean; changes: string[] } = { done: false, changes: [] };
       try {
         const reviewed = await reviewDraft((await gather(k, req, c)).input, draft);
         draft = reviewed.draft;
         review = { done: true, changes: reviewed.changes };
+        wrongSide = !!req.side && reviewed.wrongSide;
       } catch (err) {
         logger.warn('draft review failed, delivering as written', { ...k, err: errorDetail(err) });
       }
+      // מסמך לטובת הצד הלא נכון לא נמסר
+      if (wrongSide) throw new WrongSideError('wrong-side');
       const docxPath = `${casePath}/generated/drafts/${draftId}.docx`;
       await getStorage()
         .bucket()

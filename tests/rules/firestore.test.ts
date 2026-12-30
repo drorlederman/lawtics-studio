@@ -334,6 +334,14 @@ describe('מסמכים וטיוטות בתיק', () => {
     await assertFails(setDoc(doc(fs('editor'), `${casePath}/chunks/d1_0`), { docId: 'd1', text: 'x' }));
   });
 
+  it('הצד שמייצגים בתיק: עורך משנה, צופה לא, ורק טקסט קצר', async () => {
+    await assertSucceeds(updateDoc(doc(fs('editor'), casePath), { represents: 'התובעת' }));
+    await assertFails(updateDoc(doc(fs('viewer'), casePath), { represents: 'הנתבעת' }));
+    await assertFails(updateDoc(doc(fs('outsider'), casePath), { represents: 'הנתבעת' }));
+    await assertFails(updateDoc(doc(fs('editor'), casePath), { represents: 'א'.repeat(101) }));
+    await assertFails(updateDoc(doc(fs('editor'), casePath), { represents: { a: 1 } }));
+  });
+
   it('שאלות ותשובות מהבוט: שרת בלבד, גם לשותפים בתיק', async () => {
     const path = `${casePath}/channelChats/o1`;
     await env.withSecurityRulesDisabled(async (c) => {

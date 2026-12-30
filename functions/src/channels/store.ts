@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import { HttpsError } from 'firebase-functions/v2/https';
 import { APP_URL } from '../config';
 import { writeAudit, type AuditEvent } from '../lib/audit';
 import { adminAuth, db, FieldValue, Timestamp } from '../lib/firebase';
 import { getMember } from '../lib/guard';
-import { canEditCase, isActive } from '../lib/roles';
+import { canEditCase, isActive, type Member } from '../lib/roles';
 import { hashToken, newToken } from '../lib/tokens';
 
 /**
@@ -146,6 +147,19 @@ export async function caseFor(uid: string, key: CaseKey): Promise<CaseRef | null
   ]);
   if (!c.exists || c.get('messaging') !== true || c.get('status') === 'closed' || !canEditCase(member, access.get('role'))) return null;
   return { orgId: key.orgId, caseId: key.caseId, title: String(c.get('title') ?? 'תיק') };
+}
+
+/** את מי המשתמש מייצג בתיק. נשמר על התיק, כדי שלא ישאלו ולא ינחשו שוב בכל מסמך. */
+export async function saveSide(uid: string, c: CaseKey, side: string): Promise<void> {
+  const casePath = `orgs/${c.orgId}/cases/${c.caseId}`;
+  await db.runTransaction(async (tx) => {
+    const [member, access, doc] = await Promise.all([tx.get(db.doc(`orgs/${c.orgId}/members/${uid}`)), tx.get(db.doc(`${casePath}/access/${uid}`)), tx.get(db.doc(casePath))]);
+    // הגישה יכולה להיות מוסרת באמצע שיחה
+    if (!doc.exists || !canEditCase((member.data() as Member | undefined) ?? null, access.get('role'))) throw new HttpsError('permission-denied', 'אין לך יותר גישה לתיק הזה מכאן.');
+    if (doc.get('represents') === side) return;
+    tx.update(doc.ref, { represents: side });
+    writeAudit(c.orgId, { action: 'case.side', actorUid: uid, caseId: c.caseId, details: { channel: 'telegram' } }, tx);
+  });
 }
 
 const MAX_CASES = 20;

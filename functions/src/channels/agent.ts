@@ -11,14 +11,11 @@ import { db, FieldValue, Timestamp } from '../lib/firebase';
 import { deleteGuest, sweepGuests } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
 import { checkUnit, countMessage, getTrial, getUserLimits, QuotaError } from '../lib/quotas';
-import { checkBudget, setUsageContext } from '../lib/usage';
-import { sideAnswer } from '../drafting/side';
-import { answer } from './ask';
+import { converse } from './converse';
 import { deliverResult, usedNotes } from './deliver';
 import { DOCX_MIME, fileType } from './files';
 import { createGuest, MAX_GUEST_CASES, newGuestCase, offerGuest, redeemCode, sendCode, sendQuota } from './guest';
 import { COMMANDS, copyRoute, intent, mentions, newCaseName, type Command } from './intents';
-import { routeText } from './route';
 import {
   acceptTerms,
   accountEmail,
@@ -30,6 +27,7 @@ import {
   loadLink,
   patchLink,
   redeemToken,
+  saveSide,
   siteUrl,
   telegramSettings,
   unlinkChat,
@@ -114,7 +112,7 @@ const HOW = [
   '1. שולחים לכאן מסמכים או צילומים, והם נשמרים בתיק.',
   '2. כותבים איזה מסמך צריך, למשל: "צריך תשובה לתביעה".',
   '3. מקבלים קובץ Word. רוצים לשנות? כותבים מה, והתיקונים יסומנו בקובץ.',
-  '4. יש שאלה על הקובץ או על המסמכים? פשוט שואלים, למשל: "מטעם מי נכתבה התגובה?"',
+  '4. אפשר פשוט לדבר איתי: לשאול על התיק, להתייעץ, או לבקש שינוי.',
   '',
   'לכל תיק יש מסמכים משלו, ורק הם משמשים לכתיבה בו.',
   'כל הפעולות נמצאות בכפתורים שלמטה, ואפשר גם לבקש במילים. למשל: "תעביר את כל המסמכים לתיק של דנה".',
@@ -588,12 +586,6 @@ async function onButton(id: string, link: Link, data: string): Promise<void> {
     await sendText(link.chatId, 'בסדר, לא הכנתי. אפשר לכתוב לי שוב מה צריך.');
     return;
   }
-  // הודעה שלא היה ברור אם היא בקשה למסמך חדש או תיקון
-  if ((kind === 'new' || kind === 'fix') && valid(a) && link.pending?.id === a) {
-    const c = await caseFor(link.uid, link.pending);
-    if (!c) return;
-    return kind === 'new' ? proposeDraft(id, link, c, link.pending.instructions) : edit(id, link, c, link.pending.instructions, false);
-  }
   if (kind === 'ec' && valid(a) && link.last?.id === a) {
     const c = await caseFor(link.uid, link.last);
     if (c) return edit(id, link, c, '', true);
@@ -608,35 +600,25 @@ async function onText(id: string, link: Link, text: string): Promise<void> {
   if (cmd) return command(id, link, cmd, text);
   const c = await currentCase(id, link);
   if (!c) return holdAndAsk(id, link, { text });
-  const p = link.pending;
-  const said = p?.sides && !p.waiting && !link.awaitingRequest && sameCase(p, c) ? sideAnswer(text, p.sides) : null;
-  if (p && said) return said.sure ? chooseSide(id, link, p.id, said.side) : confirmSide(id, link, p.id, said.side);
   return request(id, link, c, text);
 }
 
 /** נענתה השאלה מטעם מי לכתוב, ועכשיו מתחילים */
 async function chooseSide(id: string, link: Link, pendingId: string, side: string): Promise<void> {
-  if (await patchPending(id, link, pendingId, () => ({ 'pending.side': side }))) return startDraft(id, pendingId, true);
+  const c = link.pending && (await caseFor(link.uid, link.pending));
+  if (c && (await patchPending(id, link, pendingId, { 'pending.side': side }))) {
+    await saveSide(link.uid, c, side);
+    return startDraft(id, pendingId, true);
+  }
   await sendText(link.chatId, 'הבקשה הזו כבר לא פעילה. אפשר לכתוב לי שוב מה צריך.');
 }
 
-/** נכתב צד שלא הוצע: מאשרים אותו בלחיצה לפני שמתחילים */
-async function confirmSide(id: string, link: Link, pendingId: string, side: string): Promise<void> {
-  let n = 0;
-  const ok = await patchPending(id, link, pendingId, (sides) => {
-    n = sides.length;
-    return { 'pending.sides': [...sides, side] };
-  });
-  if (ok) await sendText(link.chatId, `לכתוב את המסמך מטעם: ${side}?`, [[{ text: 'כן, להתחיל', data: `sd:${pendingId}:${n}` }, { text: 'לבטל', data: `no:${pendingId}` }]]);
-}
-
 /** עדכון הבקשה הממתינה, רק אם היא עדיין אותה בקשה ועדיין מחכה לתשובה מטעם מי לכתוב */
-async function patchPending(id: string, link: Link, pendingId: string, patch: (sides: string[]) => Record<string, unknown>): Promise<boolean> {
+async function patchPending(id: string, link: Link, pendingId: string, patch: Record<string, unknown>): Promise<boolean> {
   return db.runTransaction(async (tx) => {
     const l = await tx.get(linkRef(id));
-    const sides = l.get('pending.sides') as string[] | undefined;
-    if (l.get('uid') !== link.uid || l.get('pending.id') !== pendingId || !sides) return false;
-    tx.update(l.ref, patch(sides));
+    if (l.get('uid') !== link.uid || l.get('pending.id') !== pendingId || !l.get('pending.sides')) return false;
+    tx.update(l.ref, patch);
     return true;
   });
 }
@@ -786,31 +768,22 @@ async function copyNow(id: string, link: Link, offer: NonNullable<Link['copy']>)
   if (pending?.waiting) await startDraft(id, pending.id, false);
 }
 
-/** בקשה חופשית: מסמך חדש או תיקון של הקובץ האחרון */
+/** כל מה שנכתב במילים: שיחה, ואם התבקשה פעולה, ביצוע שלה */
 async function request(id: string, link: Link, c: CaseRef, text: string): Promise<void> {
-  const last = link.last?.caseId === c.caseId ? link.last : undefined;
-  if (link.awaitingRequest) {
-    await patchLink(id, link.uid, { awaitingRequest: FieldValue.delete() });
-    return link.awaitingRequest === 'edit' && last ? edit(id, link, c, text, false) : proposeDraft(id, link, c, text);
-  }
-  setUsageContext({ orgId: c.orgId, uid: link.uid, feature: 'detect' });
-  const inBudget = await checkBudget(c.orgId, link.uid).then(() => true, () => false);
-  const action = await routeText(text, last?.name ?? null, inBudget);
-  if (action === 'draft') return proposeDraft(id, link, c, text);
-  if (action === 'edit') return edit(id, link, c, text, false);
-  if (action === 'ask') return answer(id, link, c, text);
-  if (action !== 'unclear') return command(id, link, action, text);
-  const pid = randomBytes(6).toString('hex');
-  await patchLink(id, link.uid, { pending: { id: pid, instructions: text, orgId: c.orgId, caseId: c.caseId } });
-  await sendText(link.chatId, 'לא בטוח שהבנתי. מה לעשות?', [
-    [{ text: 'להכין מסמך חדש', data: `new:${pid}` }],
-    ...(last ? [[{ text: `לתקן את ${last.name}`, data: `fix:${pid}` }]] : []),
-    [button('להראות מה אפשר לעשות', 'help')],
-  ]);
+  const action = await converse(id, link, c, text);
+  // השיחה לוקחת זמן: ממשיכים מהמצב העדכני
+  const now = await loadLink(id);
+  if (now.state !== 'ok' || now.link.origin !== link.origin) return;
+  if (link.awaitingRequest) await patchLink(id, link.uid, { awaitingRequest: FieldValue.delete() });
+  if (!action) return;
+  if (action.kind === 'draft') return proposeDraft(id, now.link, c, action.instructions, action.side);
+  if (action.kind === 'edit') return edit(id, now.link, c, action.instructions, false);
+  if (action.kind === 'side') return chooseSide(id, now.link, now.link.pending?.id ?? '', action.side);
+  return command(id, now.link, action.action, action.request);
 }
 
 /** לפני טיוטה מציגים את התיק ואת הבקשה ומחכים ללחיצה, כדי שלא ייכתב מסמך על התיק הלא נכון */
-async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: string): Promise<void> {
+async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: string, side: string): Promise<void> {
   if (instructions.trim().length < 10) {
     await patchLink(id, link.uid, { awaitingRequest: true });
     await sendText(link.chatId, 'אפשר לפרט קצת? איזה מסמך צריך, ומה חשוב שיהיה כתוב בו.');
@@ -819,7 +792,7 @@ async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: st
   if (await busy(link)) return;
   await checkUnit(c.orgId, link.uid, 'drafts');
   const pid = randomBytes(6).toString('hex');
-  await patchLink(id, link.uid, { pending: { id: pid, instructions, orgId: c.orgId, caseId: c.caseId } });
+  await patchLink(id, link.uid, { pending: { id: pid, instructions, orgId: c.orgId, caseId: c.caseId, ...(side ? { side } : {}) } });
   const docs = await caseDocs(c);
   const count = docs.ready.length + docs.reading;
   const sources =
@@ -834,7 +807,7 @@ async function proposeDraft(id: string, link: Link, c: CaseRef, instructions: st
   const elsewhere = others.length ? `\n\nבתיקים אחרים יש עוד מסמכים (${others.map((x) => `${x.c.title.slice(0, 40)}: ${x.n}`).join(', ')}). הם לא ישמשו כאן אם לא תוסיפו אותם.` : '';
   await sendText(
     link.chatId,
-    `להכין מסמך חדש?\n\nתיק: ${c.title}\nהבקשה: ${instructions.length > 600 ? `${instructions.slice(0, 600)}…` : instructions}\n\n${sources}${elsewhere}`,
+    `להכין מסמך חדש?\n\nתיק: ${c.title}\n${side ? `מטעם: ${side} (אם זה לא נכון, פשוט כתבו לי מטעם מי)\n` : ''}הבקשה: ${instructions.length > 600 ? `${instructions.slice(0, 600)}…` : instructions}\n\n${sources}${elsewhere}`,
     [
       [{ text: 'כן, להכין', data: `go:${pid}` }, { text: 'לא', data: `no:${pid}` }],
       ...(others.length ? [[button('להוסיף קודם מסמכים מתיק אחר', 'copy')]] : []),

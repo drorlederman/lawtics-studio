@@ -19,6 +19,7 @@ const FAILURES: Record<string, string> = {
   'model-quota': 'המערכת עמוסה עכשיו. כדאי לנסות שוב בעוד כמה דקות.',
   'not-docx': 'זה לא קובץ Word תקין. אפשר לתקן רק קובצי DOCX.',
   'sources-unread': 'לא הצלחתי לקרוא את המסמכים שבתיק, ולכן לא כתבתי. כדאי לשלוח אותם שוב, כקובץ PDF או כצילום ברור.',
+  'wrong-side': 'בבדיקה שאחרי הכתיבה ראיתי שהמסמך יצא לטובת הצד הלא נכון, ולכן לא שלחתי אותו. אפשר לבקש שוב, ולכתוב במפורש מטעם מי ועל איזה מסמך עונים.',
   'too-large': 'הקובץ גדול מדי לתיקון.',
   'no-comments': 'לא מצאתי בקובץ הערות פתוחות לביצוע.',
 };
@@ -80,7 +81,10 @@ export function thinNote(d: Record<string, unknown>): string {
 export function reviewNote(d: Record<string, unknown>): string {
   const r = d.review as { done: boolean; changes: string[] } | undefined;
   if (!r) return '';
-  if (!r.done) return 'לא הספקתי לעבור על הטיוטה פעם שנייה, ולכן כדאי לבדוק אותה ביתר זהירות.';
+  if (!r.done) {
+    const side = typeof d.side === 'string' && d.side ? ` במיוחד צריך לוודא שהיא כתובה לטובת ${d.side}.` : '';
+    return `לא הספקתי לעבור על הטיוטה פעם שנייה, ולכן כדאי לבדוק אותה ביתר זהירות.${side}`;
+  }
   if (!r.changes.length) return 'עברתי על הטיוטה פעם שנייה מול המסמכים, ולא מצאתי מה לתקן.';
   const shown = r.changes.slice(0, 6).map((x) => `• ${x.slice(0, 200)}`);
   if (r.changes.length > shown.length) shown.push(`• ועוד ${r.changes.length - shown.length}`);
@@ -117,7 +121,7 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
     if (l.link.working?.path === ref.path) await patchLink(l.id, uid, { working: FieldValue.delete() });
 
     if (status === 'failed') {
-      await sendText(chatId, failureText(snap.get('processingError')));
+      await sendText(chatId, `${failureText(snap.get('processingError'))}${snap.get('refunded') === true ? ' הוא לא נספר במכסה.' : ''}`);
       return;
     }
     // טריגר שרץ פעמיים לא שולח פעמיים

@@ -8,7 +8,7 @@ import { createDraft } from '../drafting/drafts';
 import { findKeyDoc, type KeyDoc } from '../drafting/keydoc';
 import { readText } from '../drafting/sources';
 import { checkBudget, setUsageContext } from '../lib/usage';
-import { caseFor, linkByOrigin, linkRef, loadLink, patchLink, telegramSettings, type CaseKey, type ChannelOrigin, type PendingDraft } from './store';
+import { caseFor, linkByOrigin, linkRef, loadLink, patchLink, saveSide, telegramSettings, type CaseKey, type ChannelOrigin, type PendingDraft } from './store';
 import { sendText } from './telegram';
 
 const MAX_SOURCES = 30;
@@ -98,7 +98,7 @@ export function listDocs(docs: CaseDocs, ids = docs.ready): string {
   return [...shown, ...(ids.length > MAX_SOURCES ? [`ועוד ${ids.length - MAX_SOURCES}`] : [])].join('\n');
 }
 
-async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs): Promise<KeyDoc> {
+async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs, side: string): Promise<KeyDoc> {
   setUsageContext({ orgId: p.orgId, uid, feature: 'detect' });
   if (!(await checkBudget(p.orgId, uid).then(() => true, () => false))) return { missing: '' };
   const heads = await Promise.all(
@@ -109,9 +109,7 @@ async function keyDoc(uid: string, p: PendingDraft, docs: CaseDocs): Promise<Key
       head: ((await readText(`orgs/${p.orgId}/cases/${p.caseId}/generated/text/${x}.txt`).catch(() => null)) ?? '').slice(0, HEAD_CHARS),
     })),
   );
-  const [found, c] = await Promise.all([findKeyDoc(p.instructions, heads), db.doc(`orgs/${p.orgId}/cases/${p.caseId}`).get()]);
-  // שופט לא כותב מטעם צד
-  return c.get('track') === 'judicial' ? { ...found, side: undefined, sides: undefined } : found;
+  return findKeyDoc(p.instructions, heads, side);
 }
 
 /**
@@ -136,13 +134,18 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     if (announceWait) await sendText(chatId, 'אני עדיין קורא את המסמכים ששלחת. אתחיל לכתוב מיד כשאסיים. אם זה מתעכב יותר מרבע שעה, אפשר ללחוץ "מה המצב?".');
     return;
   }
+  const caseDoc = await db.doc(`orgs/${pending.orgId}/cases/${pending.caseId}`).get();
+  // שופט לא כותב מטעם צד
+  const judicial = caseDoc.get('track') === 'judicial';
+  const represents = String(caseDoc.get('represents') ?? '');
+  const side = judicial ? '' : pending.side || represents;
   const go = anyway || pending.anyway === true;
   const state = createHash('sha256').update([...docs.ready].sort().join()).digest('hex').slice(0, 16);
   if (!go && !announceWait && pending.asked === state) return;
   const allowed = !!(await caseFor(uid, pending));
   // לחיצה חוזרת באותו מצב מקבלת את אותה תשובה, בלי לשלם שוב על הבדיקה
   const again = !go && pending.asked === state && pending.missing;
-  const key: KeyDoc = again ? { missing: again } : allowed ? await keyDoc(uid, pending, docs) : { missing: '' };
+  const key: KeyDoc = again ? { missing: again } : allowed ? await keyDoc(uid, pending, docs, side) : { missing: '' };
   // הבדיקה לוקחת זמן: מוודאים שוב שהגישה לתיק עדיין פעילה לפני ששולחים שמות מסמכים או מתחילים
   const c = await caseFor(uid, pending);
   if (c && key.missing && !go) {
@@ -169,7 +172,7 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
   }
   // מסמך מטעם הצד הלא נכון לא שווה כלום, ולכן שואלים לפני שמנצלים את המכסה. עד לתשובה לא ממשיכים לבד.
   const sides = key.sides;
-  if (c && sides && !pending.side) {
+  if (c && sides && !side && !judicial) {
     const ask = await db.runTransaction(async (tx) => {
       const cur = await tx.get(linkRef(id));
       if (cur.get('uid') !== uid || cur.get('pending.id') !== pendingId || cur.get('pending.side')) return false;
@@ -186,7 +189,6 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     return;
   }
   const target = key.targetId;
-  const side = p.side ?? key.side;
   const used = [...(target ? [target] : []), ...docs.ready.filter((x) => x !== target)].slice(0, MAX_SOURCES);
   try {
     const draftId = await createDraft(
@@ -197,6 +199,8 @@ export async function startDraft(id: string, pendingId: string, announceWait: bo
     await patchLink(id, uid, {
       working: { path: `orgs/${p.orgId}/cases/${p.caseId}/drafts/${draftId}`, at: FieldValue.serverTimestamp() },
     });
+    // מה שאושר בלחיצה נשמר לתיק, כדי שלא ישאלו שוב
+    if (side && !represents) await saveSide(uid, p, side);
     const notes = [
       ...(side ? [`אני כותב מטעם: ${side}.`] : []),
       ...(used.length ? [`\nהמסמכים שאני משתמש בהם:\n${listDocs(docs, used)}`] : []),

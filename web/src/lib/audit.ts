@@ -63,6 +63,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   'channel.unlinked': 'ניתוק טלגרם',
   'channel.termsAccepted': 'אישור תנאי השימוש בטלגרם',
   'draft.sent': 'שליחת טיוטה בטלגרם',
+  'case.side': 'שינוי הצד שמייצגים בתיק',
   'case.asked': 'שאלה על התיק בטלגרם',
   'edit.sent': 'שליחת עריכה בטלגרם',
   'draft.failed': 'טיוטה שנכשלה',

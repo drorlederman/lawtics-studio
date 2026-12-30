@@ -80,7 +80,7 @@ describe('generate', () => {
   });
   it('writing and reviewing send the same cached prefix, system and output format', async () => {
     const schemas = [writeOutput, reviewOutput];
-    const empty = { fixes: [], header: null, citationsAdded: [], citationsRemoved: [], issuesAdded: [], issuesResolved: [] };
+    const empty = { wrongSide: false, fixes: [], header: null, citationsAdded: [], citationsRemoved: [], issuesAdded: [], issuesResolved: [] };
     await run([{ text: JSON.stringify({ draft: null, review: empty }) }], 5000, (client) => generate(client, { model: 'x', system: 's', shared: 'חומר', prompt: 'א', schema: schemas[1] }));
     const second = JSON.parse(bodies[0]);
     server.close();

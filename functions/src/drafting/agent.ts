@@ -55,7 +55,7 @@ export function systemPrompt(track: Track): string {
 
 export function userPrompt(i: DraftInput): string {
   const side = i.side
-    ? [`המסמך נכתב מטעם: ${i.side}. כל הטיעונים, הסעדים והחתימה הם של הצד הזה, אלא אם הנחיות המשתמש אומרות אחרת במפורש.`]
+    ? [`המסמך נכתב מטעם: ${i.side}. זה הצד שהמשתמש מייצג, וכל הטיעונים, הסעדים והחתימה הם לטובתו, אלא אם הנחיות המשתמש אומרות במפורש אחרת. זהה אותו לפי שמו ותפקידו בתיק העיקרי: בהליך הזה הוא יכול להיקרא אחרת, למשל תובעת שהיא "המשיבה" בבקשה של הנתבעת. אם המסמך המרכזי הוגש על ידי הצד הזה עצמו, אל תכתוב נגדו.`]
     : i.track === 'judicial'
       ? []
       : ['אם ההנחיות והחומר לא מכריעים מטעם איזה צד נכתב המסמך, בחר את הסביר ביותר וציין את הבחירה ב-openIssues.'];
@@ -109,7 +109,7 @@ export async function writeDraft(projectId: string, input: DraftInput): Promise<
 
 /** סבב הביקורת. אותם מודל, מערכת וחומר כמו בכתיבה, כדי שהחומר ייקרא מהמטמון. */
 export async function reviewDraft(input: DraftInput, draft: Draft): Promise<Reviewed> {
-  if (isEmulator()) return { draft, changes: ['ביקורת מדומה באמולטור'] };
+  if (isEmulator()) return { draft, changes: ['ביקורת מדומה באמולטור'], wrongSide: input.instructions.includes('צד הפוך') };
   const client = await claude();
   const out = await withDraftModel((model) => generate(client, { model, system: systemPrompt(input.track), shared: userPrompt(input), prompt: reviewTask(draft), schema: reviewOutput }));
   return applyReview(draft, out.review!);
