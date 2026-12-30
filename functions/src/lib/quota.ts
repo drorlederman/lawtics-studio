@@ -9,7 +9,7 @@ import { db, Timestamp } from './firebase';
 export const QUOTAS = {
   draft: { max: 40, windowMs: 3600_000 },
   edit: { max: 40, windowMs: 3600_000 },
-  question: { max: 40, windowMs: 3600_000 },
+  question: { max: 100, windowMs: 3600_000 },
   reprocess: { max: 30, windowMs: 3600_000 },
   styleProfile: { max: 20, windowMs: 86_400_000 },
   globalProposal: { max: 20, windowMs: 86_400_000 },

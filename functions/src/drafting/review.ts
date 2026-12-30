@@ -6,6 +6,7 @@ import { captionSchema, citationSchema, draftSchema, signatureSchema, type Draft
  * התיקונים מוחלים כאן בקוד, כך שמה שלא תוקן נשאר בדיוק כפי שנכתב.
  */
 export const reviewSchema = z.object({
+  wrongSide: z.boolean().describe('true רק אם נקבע מטעם מי המסמך נכתב, והטיעונים, הסעדים או החתימה בטיוטה הם בפועל לטובת צד אחר'),
   fixes: z
     .array(
       z.object({
@@ -60,6 +61,8 @@ export function reviewTask(d: Draft): string {
   const list = (tag: string, items: string[]) => `<${tag}>\n${items.map((x) => `- ${clean(x)}`).join('\n')}\n</${tag}>`;
   return `המשימה: ביקורת. לפניך טיוטה שנכתבה לפי החומר וההנחיות שלמעלה. קרא אותה כעורך דין בכיר שלא כתב אותה ואחראי להגשה, והחזר את התיקונים בשדה review. השדה draft הוא null.
 
+קודם כול: אם כתוב למעלה מטעם מי המסמך נכתב, ודא שהטיעונים, הסעדים והחתימה הם לטובת הצד הזה. אם המסמך נכתב לטובת צד אחר, החזר wrongSide: true ואל תתקן. שם אחר לאותו צד (התובעת שהיא המשיבה בבקשה) הוא לא טעות.
+
 בדוק מול החומר, אחד לאחד:
 1. טענות: עבור על כל טענה ונימוק מהותיים של הצד השני, או של ההחלטה שתוקפים. לכל אחד צריכה להיות תשובה לגופה. מה שלא נענה, הוסף. בהחלטה שיפוטית בדוק שכל טענה מהותית של שני הצדדים הוכרעה בנימוק.
 2. עובדות: כל שם, תאריך, סכום, מספר, ציטוט והפניה לעמוד ושורה תואמים בדיוק למסמכים. מה ששגוי, תקן. מה שאין לו מקור, הסר או סמן [להשלמה: ...].
@@ -84,10 +87,13 @@ export interface Reviewed {
   draft: Draft;
   /** מה תוקן בפועל, להצגה למשתמש */
   changes: string[];
+  /** נכתב לטובת צד אחר מזה שנקבע */
+  wrongSide: boolean;
 }
 
 /** מחיל את התיקונים. תיקון שהמקום שלו לא קיים לא נבלע: הוא עובר לרשימת הבדיקה של המשתמש. */
 export function applyReview(d: Draft, r: Review): Reviewed {
+  if (r.wrongSide) return { draft: d, changes: [], wrongSide: true };
   type Slot = { text: string[]; after: string[]; touched: boolean };
   const slot = (t: string): Slot => ({ text: [t], after: [], touched: false });
   const slots = new Map<string, Slot>();
@@ -157,5 +163,5 @@ export function applyReview(d: Draft, r: Review): Reviewed {
   };
   // ביקורת אמורה לתקן, לא לקצר. מחיקה רחבה היא תקלה, ועדיף הנוסח המקורי
   if (size(draft) < size(d) * 0.6) throw new Error('review-removed-too-much');
-  return { draft, changes: changes.filter(Boolean) };
+  return { draft, changes: changes.filter(Boolean), wrongSide: false };
 }

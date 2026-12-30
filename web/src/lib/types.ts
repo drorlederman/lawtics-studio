@@ -85,6 +85,8 @@ export interface CaseDoc {
   court?: string;
   judge?: string;
   parties?: { name: string; role: string }[];
+  /** מטעם מי כותבים בתיק. נקבע בשיחה עם הבוט */
+  represents?: string;
   status: string;
   clientId?: string;
   deadlines?: Deadline[];

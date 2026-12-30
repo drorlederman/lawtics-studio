@@ -459,11 +459,12 @@ console.log('טלגרם');
   // שאלה חופשית: תשובה מתוך הטיוטה והמסמכים, ושאלת המשך שזוכרת את הקודמת
   await say(DANA, 'מטעם מי נכתבה התגובה? מטעם המבקשת או מטעם המשיב?');
   const said = await until(has('תשובה מדומה'), 'תשובה לשאלה');
-  assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes('מסמכים: 1') && said.text.includes('שאלות קודמות: 0'));
+assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes('כתב תביעה') && said.text.includes('שיחה קודמת:'), said.text);
   await say(DANA, 'למה?');
-  await until(has('שאלות קודמות: 1'), 'שאלת המשך');
+  const next = await until(has('תשובה מדומה'), 'שאלת המשך');
+  assert.equal(Number(/שיחה קודמת: (\d+)/.exec(next.text)[1]), Number(/שיחה קודמת: (\d+)/.exec(said.text)[1]) + 1, 'השיחה נזכרת');
   const chats = await fdb.collection(`${casePath}/channelChats`).get();
-  assert.ok(chats.size === 1 && chats.docs[0].get('expireAt').toMillis() < Date.now() + 61 * 60_000, 'השיחה נשמרת בתיק ולזמן קצר');
+  assert.ok(chats.size === 1 && chats.docs[0].get('expireAt').toMillis() < Date.now() + 25 * 3600_000, 'השיחה נשמרת בתיק ולזמן קצר');
   assert.ok((await fdb.collection(`orgs/${orgId}/audit`).where('action', '==', 'case.asked').get()).docs.every((d) => !JSON.stringify(d.data()).includes('מטעם')), 'השאלה עצמה לא נרשמת ביומן');
   console.log('  ✓ שאלות חופשיות על הטיוטה והמסמכים');
 
@@ -659,6 +660,9 @@ console.log('טלגרם');
   console.log('  ✓ תיק חדש, הוספת מסמכים מתיק אחר והחלפת תיק, במילים ובכפתורים');
   await fdb.doc(`userStats/${g1.uid}`).update({ 'trial.drafts': 0, 'trial.documents': 1 });
 
+  // כתב בי-דין בלי צד ידוע: הבוט שואל בשיחה, ולא מציע להתחיל
+  await say(ANON, 'צריך כתב בי-דין: ערר על ההחלטה');
+  await until(has('את מי אתם מייצגים'), 'שאלה על הצד בשיחה');
   // לא ברור מטעם מי לכתוב: שואלים לפני שמנצלים את המכסה, ואפשר לענות במילים
   await say(ANON, 'צריך ערר על ההחלטה, מטעם אחד הצדדים');
   const gGo = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((b) => b.callback_data.startsWith('go:')).callback_data;
@@ -666,11 +670,9 @@ console.log('טלגרם');
   const whichSide = await until(has('מטעם מי לכתוב'), 'שאלה מטעם מי');
   assert.deepEqual(whichSide.buttons.slice(0, 2).map((b) => b.text), ['המבקשת', 'המשיב']);
   assert.equal((await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.drafts'), 0, 'השאלה לא מנצלת מכסה');
-  await say(ANON, 'מטעם צד שלישי');
-  const other = await until(has('מטעם: צד שלישי?'), 'צד שלא הוצע דורש אישור');
-  assert.ok(other.buttons[0].callback_data.startsWith('sd:'));
-  await say(ANON, 'מטעם המשיב');
+  await say(ANON, 'אני מייצג את המשיב');
   await until(has('אני כותב מטעם: המשיב'), 'הצד שנבחר');
+  assert.equal((await fdb.doc(oldPath).get()).get('represents'), 'המשיב', 'הצד נשמר לתיק');
   assert.ok((await until((m) => m.method === 'sendDocument', 'מסמך אנונימי ב-Word')).text.includes('נכתבה מטעם: המשיב'));
   await until(has('סבבי תיקונים שנשארו: 1'), 'כמה נשאר');
   await say(ANON, 'תוסיף סעיף חדש על הוצאות');
@@ -728,18 +730,30 @@ console.log('טלגרם');
   await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2 }, adminToken);
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   await until(has('להכין מסמך חדש?'), 'מכסה שהוגדלה');
+  // הצד נזכר מהפעם הקודמת ומוצג, ומסמך שיצא לטובת הצד השני לא נמסר ולא נספר
+  await say(ANON, 'אני מייצג את המשיב');
+  await until(has('נרשם: המשיב'), 'רישום הצד');
+  const drafted = (await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.drafts');
+  await say(ANON, 'צריך כתב בי-דין: ערר, צד הפוך');
+  const mineOffer = await until(has('להכין מסמך חדש?'), 'הצעה עם הצד');
+  assert.ok(mineOffer.text.includes('מטעם: המשיב'));
+  // תיקון הצד מבטל את ההצעה הישנה, כדי שהכפתור שלה לא יתחיל מסמך מטעם הצד הלא נכון
+  await say(ANON, 'אני מייצג את המבקשת');
+  await until(has('נרשם: המבקשת'), 'תיקון הצד');
+  await press(ANON, mineOffer.buttons.find((b) => b.callback_data.startsWith('go:')).callback_data);
+  await until(has('כבר לא פעיל'), 'ההצעה הישנה בוטלה');
+  await say(ANON, 'צריך כתב בי-דין: ערר, צד הפוך');
+  const fixedOffer = await until(has('מטעם: המבקשת'), 'הצעה מטעם הצד הנכון');
+  await press(ANON, fixedOffer.buttons.find((b) => b.callback_data.startsWith('go:')).callback_data);
+  await until(has('לטובת הצד הלא נכון'), 'מסמך לטובת הצד השני');
+  assert.equal((await fdb.doc(`userStats/${g1.uid}`).get()).get('trial.drafts'), drafted, 'לא נספר');
   // תקרת העלות: ההודעה אומרת מתי באמת אפשר להמשיך
-  const tryDraft = async () => {
-    await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
-    const b = (await until(has('להכין מסמך חדש?'), 'אישור ניסוח')).buttons.find((x) => x.callback_data.startsWith('go:'));
-    await press(ANON, b.callback_data);
-  };
   await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2, monthlyUsd: 0 }, adminToken);
-  await tryDraft();
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   assert.ok(!(await until(has('לחודש הזה נוצל'), 'תקרה חודשית')).text.includes('מחר'));
   await call('adminSetUserLimits', { uid: g1.uid, ...limits, drafts: 2 }, adminToken);
   await call('adminSetTrial', { ...trial, dailyUsd: 0 }, adminToken);
-  await tryDraft();
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   await until(has('לנסות שוב מחר'), 'תקרה יומית משותפת');
   assert.equal(typeof (await call('adminTraffic', {}, adminToken)).trialTodayUsd, 'number');
   await call('adminSetTrial', trial, adminToken);

@@ -67,6 +67,7 @@ export interface StatsDoc {
   month?: string;
   monthly?: Counts;
   thinRefunded?: boolean;
+  wrongSideRefunds?: number;
 }
 
 /** כמה מותר וכמה נוצל. limit = null אומר בלי הגבלה. */
@@ -173,6 +174,18 @@ export async function refundUnit(orgId: string, uid: string, unit: Unit): Promis
   await db.runTransaction(async (tx) => {
     const s = await load((r) => tx.get(r), orgId, uid, unit);
     if (s.used > 0) write(tx, s, uid, unit, -1);
+  });
+}
+
+/** מסמך שיצא לטובת הצד הלא נכון. גם זה מושפע מהבקשה, ולכן מוחזר עד שלוש פעמים. */
+export async function refundWrongSide(orgId: string, uid: string): Promise<boolean> {
+  return db.runTransaction(async (tx) => {
+    const s = await load((r) => tx.get(r), orgId, uid, 'drafts');
+    const n = s.stats.wrongSideRefunds ?? 0;
+    if (s.used <= 0 || n >= 3) return false;
+    write(tx, s, uid, 'drafts', -1);
+    tx.set(db.doc(`userStats/${uid}`), { wrongSideRefunds: n + 1 }, { merge: true });
+    return true;
   });
 }
 

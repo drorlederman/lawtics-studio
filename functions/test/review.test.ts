@@ -19,12 +19,15 @@ const draft: Draft = {
   ],
   openIssues: ['חסר תאריך', 'חסר שם'],
 };
-const none: Review = { fixes: [], header: null, citationsAdded: [], citationsRemoved: [], issuesAdded: [], issuesResolved: [] };
+const none: Review = { wrongSide: false, fixes: [], header: null, citationsAdded: [], citationsRemoved: [], issuesAdded: [], issuesResolved: [] };
 const fix = (at: string, action: Review['fixes'][0]['action'], paragraphs: string[], reason = at, heading = ''): Review['fixes'][0] => ({ at, action, paragraphs, reason, heading });
 
 describe('draft review', () => {
   it('leaves a sound draft exactly as written', () => {
-    expect(applyReview(draft, none)).toEqual({ draft, changes: [] });
+    expect(applyReview(draft, none)).toEqual({ draft, changes: [], wrongSide: false });
+  });
+  it('reports a draft written for the other side instead of patching it', () => {
+    expect(applyReview(draft, { ...none, wrongSide: true, fixes: [fix('s1.p2', 'delete', [])] })).toEqual({ draft, changes: [], wrongSide: true });
   });
   it('applies every kind of fix against the original places', () => {
     const r = applyReview(draft, {
