@@ -654,7 +654,7 @@ assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes(
   // שימוש ומכסה: בכפתור, ובשורה אחת ב"מה המצב?"
   await say(ANON, 'שימוש ומכסה');
   const quota = await until(has('השימוש שלך החודש'), 'מסך השימוש');
-  assert.ok(quota.text.includes(`קבצים שנשלחו לתיקים: ${usedBefore} מתוך `) && quota.text.includes('מסמכים חדשים: 1 מתוך 1'), quota.text);
+  assert.ok(quota.text.includes(`(${usedBefore} מתוך `) && quota.text.includes('מסמכים חדשים: נוצלו 100% (1 מתוך 1)'), quota.text);
   assert.ok(!/₪|\$|תשלום|מחיר/.test(quota.text), 'בלי מחירים בתוך טלגרם');
   await say(ANON, '/status');
   await until(has('נשאר במכסה: מסמכים חדשים: 0'), 'היתרה במצב התיק');
@@ -714,7 +714,7 @@ assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes(
   assert.equal(thisMonth, new Date().toISOString().slice(0, 7));
   await g1Stats.update({ trialMonth: '2020-01' });
   await say(ANON, '/usage');
-  assert.ok((await until(has('השימוש שלך החודש'), 'מכסה בחודש חדש')).text.includes('מסמכים חדשים: 0 מתוך 1'));
+  assert.ok((await until(has('השימוש שלך החודש'), 'מכסה בחודש חדש')).text.includes('מסמכים חדשים: נוצלו 0% (0 מתוך 1)'));
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   await until(has('להכין מסמך חדש?'), 'אפשר שוב להכין מסמך');
   await g1Stats.update({ trialMonth: thisMonth });
