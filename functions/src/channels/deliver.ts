@@ -165,7 +165,7 @@ export async function deliverResult(kind: 'draft' | 'edit', key: CaseKey, id: st
       const left = await checkUnit(key.orgId, uid, 'edits').then((x) => x.left ?? 0, () => 0);
       await sendText(
         chatId,
-        left > 0 ? `סבבי תיקונים שנשארו: ${left}. אפשר לכתוב כמה תיקונים בהודעה אחת.` : 'סבבי התיקונים בלי חשבון נוצלו. כדי להמשיך, אפשר לפתוח חשבון, והמסמכים שלך יעברו אליו.',
+        left > 0 ? `סבבי תיקונים שנשארו: ${left}. אפשר לכתוב כמה תיקונים בהודעה אחת.` : 'סבבי התיקונים בלי חשבון נוצלו לחודש הזה. אפשר גם לפתוח חשבון, והמסמכים שלך יעברו אליו.',
         left > 0 ? undefined : [[{ text: 'פתיחת חשבון', data: 'join' }]],
       );
     }

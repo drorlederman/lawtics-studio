@@ -10,7 +10,8 @@ import { readDocx } from '../editing/ooxml';
 import { db, FieldValue, Timestamp } from '../lib/firebase';
 import { deleteGuest, sweepGuests } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
-import { checkUnit, countMessage, getTrial, getUserLimits, QuotaError } from '../lib/quotas';
+import { checkUnit, countMessage, getTrial, getUsage, getUserLimits, QuotaError } from '../lib/quotas';
+import { BUDGET_MESSAGES, BudgetError, checkBudget } from '../lib/usage';
 import { converse } from './converse';
 import { deliverResult, usedNotes } from './deliver';
 import { DOCX_MIME, fileType } from './files';
@@ -53,6 +54,7 @@ import {
   type IncomingFile,
   type TgUpdate,
 } from './telegram';
+import { leftLine, usageText } from './usage';
 import { caseDocs, describeDocs, listDocs, startDraft } from './waiting';
 
 const SUPPORT_EMAIL = 'info@lawtics.co.il';
@@ -64,6 +66,7 @@ const MENU = {
   cases: 'החלפת תיק',
   newCase: 'תיק חדש',
   status: 'מה המצב?',
+  usage: 'שימוש ומכסה',
   more: 'עוד אפשרויות',
   // הכפתורים האלה עברו ל"עוד אפשרויות", ועדיין מופיעים בשיחות ישנות
   human: 'נציג',
@@ -74,11 +77,12 @@ const KEYBOARD = [
   [MENU.draft, MENU.fix],
   [MENU.docs, MENU.copy],
   [MENU.cases, MENU.newCase],
-  [MENU.status, MENU.more],
+  [MENU.status, MENU.usage],
+  [MENU.more],
 ];
 /** מקדמים כשהכפתורים משתנים. טלגרם מחליפה אותם רק כשנשלחת הודעה עם התפריט החדש. */
-const MENU_VERSION = 2;
-const SLASH: Record<string, Command> = { '/new': 'draft', '/fix': 'fix', '/docs': 'docs', '/copy': 'copy', '/cases': 'cases', '/newcase': 'newCase', '/status': 'status', '/more': 'more', '/start': 'help', '/help': 'help', '/human': 'human', '/join': 'join' };
+const MENU_VERSION = 3;
+const SLASH: Record<string, Command> = { '/new': 'draft', '/fix': 'fix', '/docs': 'docs', '/copy': 'copy', '/cases': 'cases', '/newcase': 'newCase', '/status': 'status', '/usage': 'usage', '/more': 'more', '/start': 'help', '/help': 'help', '/human': 'human', '/join': 'join' };
 const pressed = (text: string): Command | undefined => SLASH[text] ?? COMMANDS.find((c) => (MENU as Record<string, string>)[c] === text);
 
 /** כפתור בתוך הודעה שמפעיל פקודה, כדי שאף אחד לא יצטרך להקליד אותה */
@@ -652,6 +656,7 @@ async function command(id: string, link: Link, cmd: Command, text: string): Prom
     return;
   }
   const c = await currentCase(id, link);
+  if (cmd === 'usage') return showUsage(id, link, c?.orgId ?? link.guestOrg);
   if (cmd === 'docs') {
     const chosen = c ?? (await showCases(id, link, 'של איזה תיק?'));
     return chosen ? showDocs(id, link, chosen) : undefined;
@@ -936,8 +941,25 @@ async function showDocs(id: string, link: Link, c: CaseRef): Promise<void> {
   }
 }
 
+/** המכסה נקבעת לפי הארגון של התיק הנוכחי. בלי תיק, לפי סוג החשבון. */
+async function showUsage(id: string, link: Link, orgId: string | undefined): Promise<void> {
+  const [usage, notice] = await Promise.all([
+    getUsage(orgId, link.uid),
+    // תקרת העלות יכולה לעצור גם כשנשארה מכסה, ובלי זה המסך היה מבטיח מה שלא יקרה
+    checkBudget(orgId, link.uid).then(
+      () => '',
+      (err: unknown) => {
+        if (err instanceof BudgetError) return BUDGET_MESSAGES[err.scope];
+        throw err;
+      },
+    ),
+  ]);
+  await showMenu(id, link, usageText(usage, notice));
+}
+
 async function status(id: string, link: Link, c: CaseRef): Promise<void> {
-  const docs = await caseDocs(c);
+  const [docs, usage] = await Promise.all([caseDocs(c), getUsage(c.orgId, link.uid)]);
+  const quota = leftLine(usage);
   const w = link.working;
   const running = w && w.path.startsWith(`orgs/${c.orgId}/cases/${c.caseId}/`) ? (await db.doc(w.path).get()).get('status') : '';
   await showMenu(
@@ -950,6 +972,7 @@ async function status(id: string, link: Link, c: CaseRef): Promise<void> {
       ...(docs.failed ? [`לא הצלחתי לקרוא: ${docs.failed}`] : []),
       running === 'queued' || running === 'processing' ? 'אני עובד עכשיו על הבקשה האחרונה.' : 'אין בקשה שמחכה.',
       ...(link.last?.caseId === c.caseId ? [`הקובץ האחרון: ${link.last.name}`] : []),
+      ...(quota ? [quota] : []),
       `לרשימת המסמכים לוחצים "${MENU.docs}".`,
     ].join('\n'),
   );

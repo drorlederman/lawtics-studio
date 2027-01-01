@@ -93,8 +93,8 @@ const TOOLS = {
   },
   edit_file: { description: 'תיקון הקובץ האחרון, עם סימון שינויים ב-Word.', input: z.object({ instructions: text('מה לשנות, במלואו') }) },
   menu: {
-    description: 'docs: רשימת המסמכים בתיק. copy: הוספת מסמכים מתיק אחר. cases: מעבר לתיק אחר. newCase: פתיחת תיק. status: מה מצב הבקשה. help: הסבר ותפריט הכפתורים. human: פנייה לאדם.',
-    input: z.object({ action: z.enum(['docs', 'copy', 'cases', 'newCase', 'status', 'help', 'human']), request: text('הבקשה במילים, עם שמות התיקים אם נאמרו. למשל "לעבור לתיק נעמת" או "לפתוח תיק בשם נעמת"') }),
+    description: 'docs: רשימת המסמכים בתיק. copy: הוספת מסמכים מתיק אחר. cases: מעבר לתיק אחר. newCase: פתיחת תיק. status: מה מצב הבקשה. usage: כמה נוצל וכמה נשאר במכסה של המשתמש. help: הסבר ותפריט הכפתורים. human: פנייה לאדם.',
+    input: z.object({ action: z.enum(['docs', 'copy', 'cases', 'newCase', 'status', 'usage', 'help', 'human']), request: text('הבקשה במילים, עם שמות התיקים אם נאמרו. למשל "לעבור לתיק נעמת" או "לפתוח תיק בשם נעמת"') }),
   },
 } as const;
 type ToolName = keyof typeof TOOLS;

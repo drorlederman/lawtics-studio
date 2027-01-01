@@ -87,7 +87,7 @@ function TrialForm({ trial, todayUsd, onSaved }: { trial: TrialSettings; todayUs
     <section className="card" aria-labelledby="trial-h">
       <h2 id="trial-h">ניסיון חינמי</h2>
       <p className="muted small" style={{ margin: 0 }}>
-        חל על מי שמשתמש בבוט בלי חשבון, ועל מי שפתח חשבון דרך הבוט עד שמסיימים לו את הניסיון. המכסות הן לכל תקופת הניסיון.
+        חל על מי שמשתמש בבוט בלי חשבון, ועל מי שפתח חשבון דרך הבוט עד שמסיימים לו את הניסיון. המכסות הן לכל חודש קלנדרי, ומתאפסות בתחילתו.
       </p>
       <p className={todayUsd >= trial.dailyUsd ? 'error' : 'small'} style={{ margin: 0 }}>
         היום נוצלו {fmtUsd(todayUsd)} מתוך {fmtUsd(trial.dailyUsd)} לכל המשתמשים בניסיון.
@@ -246,7 +246,7 @@ function LimitsForm({ user, trial, self, onSaved }: { user: TrafficUser; trial: 
     <>
       <h3 className="sub-h">המכסה של המשתמש</h3>
       <p className="muted small" style={{ margin: 0 }}>
-        {user.trial ? 'סך הכול לתקופת הניסיון, כולל מה שכבר נוצל. מה שנקנה בתשלום נוסף על זה.' : 'לכל חודש קלנדרי.'} שדה ריק = ברירת המחדל. 0 = חסום.
+        {user.trial ? 'לכל חודש קלנדרי, כולל מה שכבר נוצל בו. מה שנקנה בתשלום נוסף על זה, ולא מתאפס.' : 'לכל חודש קלנדרי.'} שדה ריק = ברירת המחדל. 0 = חסום.
       </p>
       <form className="stack" onSubmit={onSubmit}>
         <div className="row">
@@ -543,7 +543,7 @@ function Traffic() {
               </div>
             )}
             <p className="muted small" style={{ margin: 0 }}>
-              למשתמשים בניסיון המספרים הם לכל התקופה, ולשאר הם לחודש הנוכחי. הספירה התחילה עם השקת המסך הזה.
+              המספרים הם לחודש הנוכחי. הספירה התחילה עם השקת המסך הזה.
               {r.truncated && ' מוצגים 1,000 המשתמשים הראשונים.'}
             </p>
           </section>

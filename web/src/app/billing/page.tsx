@@ -62,6 +62,7 @@ function Billing() {
               </div>
             ))}
           </dl>
+          <p className="muted small">המכסה החינמית מתחדשת בתחילת כל חודש. מה שנקנה ולא נוצל נשמר.</p>
         </section>
       )}
 
@@ -101,7 +102,7 @@ function Billing() {
           <h2 id="buy-h">להמשיך להשתמש</h2>
           {s.plans.length === 0 ? (
             <p>
-              כדי להמשיך אחרי הניסיון, כתבו לנו ל-<a href={`mailto:${MAIL}`} dir="ltr">{MAIL}</a>.
+              כדי להגדיל את המכסה, כתבו לנו ל-<a href={`mailto:${MAIL}`} dir="ltr">{MAIL}</a>.
             </p>
           ) : (
             <div className="grid-2">

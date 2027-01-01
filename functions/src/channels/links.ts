@@ -79,6 +79,7 @@ export const adminSetTelegram = onCall(callOpts(), async (req) => {
           { command: 'cases', description: 'החלפת תיק' },
           { command: 'newcase', description: 'תיק חדש' },
           { command: 'status', description: 'מה המצב?' },
+          { command: 'usage', description: 'שימוש ומכסה' },
           { command: 'help', description: 'איך זה עובד' },
           { command: 'human', description: 'נציג' },
           { command: 'privacy', description: 'פרטיות' },
