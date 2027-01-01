@@ -6,12 +6,11 @@ import { UNITS, type Unit, type Usage } from '../lib/quotas';
  */
 const LABELS: Record<Unit, string> = { drafts: 'מסמכים חדשים', edits: 'סבבי תיקונים', documents: 'קבצים שנשלחו לתיקים' };
 const SHORT: Record<Unit, string> = { drafts: 'מסמכים חדשים', edits: 'סבבי תיקונים', documents: 'קבצים' };
-const CELLS = 10;
 
-/** שימוש שהתחיל תמיד נראה, ופס מלא מופיע רק כשהמכסה באמת נגמרה */
-export function bar(used: number, limit: number): string {
-  const full = used >= limit ? CELLS : used <= 0 ? 0 : Math.min(CELLS - 1, Math.max(1, Math.round((used / limit) * CELLS)));
-  return '▰'.repeat(full) + '▱'.repeat(CELLS - full);
+/** שימוש שהתחיל תמיד נראה, ו-100% מופיע רק כשהמכסה באמת נגמרה */
+export function percent(used: number, limit: number): number {
+  if (used >= limit) return 100;
+  return used <= 0 ? 0 : Math.min(99, Math.max(1, Math.round((used / limit) * 100)));
 }
 
 const left = (x: { used: number; limit: number }) => Math.max(0, x.limit - x.used);
@@ -21,7 +20,7 @@ export function usageText(u: Usage, notice = ''): string {
   const rows = UNITS.map((unit) => {
     const { used, limit } = u.units[unit];
     if (limit === null) return `${LABELS[unit]}: ${used} (ללא הגבלה)`;
-    return `${LABELS[unit]}: ${used} מתוך ${limit}\n${bar(used, limit)} נשאר: ${left({ used, limit })}`;
+    return `${LABELS[unit]}: נוצלו ${percent(used, limit)}% (${used} מתוך ${limit})`;
   });
   const limited = UNITS.some((unit) => u.units[unit].limit !== null);
   return [

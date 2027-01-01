@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { bar, leftLine, usageText } from '../src/channels/usage';
+import { leftLine, percent, usageText } from '../src/channels/usage';
 import type { Usage } from '../src/lib/quotas';
 
 const trial: Usage = { extra: false, units: { drafts: { used: 1, limit: 1 }, edits: { used: 1, limit: 3 }, documents: { used: 0, limit: 20 } } };
 const open: Usage = { extra: false, units: { drafts: { used: 4, limit: null }, edits: { used: 0, limit: null }, documents: { used: 9, limit: null } } };
 
 describe('usage screen', () => {
-  it('shows a full bar only when the quota is used up, and any use at all', () => {
-    expect(bar(0, 20)).toBe('▱'.repeat(10));
-    expect(bar(1, 100)).toBe(`▰${'▱'.repeat(9)}`);
-    expect(bar(99, 100)).toBe(`${'▰'.repeat(9)}▱`);
-    for (const [u, l] of [[3, 3], [5, 3], [0, 0]]) expect(bar(u, l)).toBe('▰'.repeat(10));
+  it('shows 100% only when the quota is used up, and any use at all', () => {
+    expect([percent(0, 20), percent(2, 5), percent(1, 3)]).toEqual([0, 40, 33]);
+    expect([percent(1, 1000), percent(999, 1000)]).toEqual([1, 99]);
+    for (const [u, l] of [[3, 3], [5, 3], [0, 0]]) expect(percent(u, l)).toBe(100);
   });
 
   it('says the quota is monthly, and that an addition to it is kept', () => {
-    expect(usageText(trial)).toContain('סבבי תיקונים: 1 מתוך 3');
+    expect(usageText(trial)).toContain('סבבי תיקונים: נוצלו 33% (1 מתוך 3)');
     expect(usageText(trial)).toContain('מתחדשת בתחילת כל חודש');
     expect(usageText(trial)).not.toContain('נשמר');
     expect(usageText({ ...trial, extra: true })).toContain('ולא נוצל נשמר');
