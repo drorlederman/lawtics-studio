@@ -651,6 +651,13 @@ assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes(
   await say(ANON, 'המסמכים שלי');
   const both = await until(has('ישמשו לכתיבה (2)'), 'המסמכים בתיק החדש');
   assert.ok(both.text.includes('תיק: נעמת') && both.data.reply_markup.keyboard.flat().some((b) => b.text === 'הוספה מתיק אחר'));
+  // שימוש ומכסה: בכפתור, ובשורה אחת ב"מה המצב?"
+  await say(ANON, 'שימוש ומכסה');
+  const quota = await until(has('השימוש שלך החודש'), 'מסך השימוש');
+  assert.ok(quota.text.includes(`קבצים שנשלחו לתיקים: ${usedBefore} מתוך `) && quota.text.includes('מסמכים חדשים: 1 מתוך 1'), quota.text);
+  assert.ok(!/₪|\$|תשלום|מחיר/.test(quota.text), 'בלי מחירים בתוך טלגרם');
+  await say(ANON, '/status');
+  await until(has('נשאר במכסה: מסמכים חדשים: 0'), 'היתרה במצב התיק');
   await say(ANON, 'עוד אפשרויות');
   assert.ok((await until(has('מה עוד אפשר'), 'תפריט נוסף')).buttons.some((b) => b.callback_data === 'm:delete'));
   await say(ANON, 'תעבור לתיק שלי');
@@ -701,6 +708,17 @@ assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes(
   await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
   await until(has('בלי חשבון נוצל'), 'מחיקה לא מחדשת את הניסיון');
   console.log('  ✓ מחיקה מוחקת הכול, והתחלה מחדש לא מחדשת את המכסה');
+  // בתחילת חודש המכסה מתאפסת
+  const g1Stats = fdb.doc(`userStats/${g1.uid}`);
+  const thisMonth = (await g1Stats.get()).get('trialMonth');
+  assert.equal(thisMonth, new Date().toISOString().slice(0, 7));
+  await g1Stats.update({ trialMonth: '2020-01' });
+  await say(ANON, '/usage');
+  assert.ok((await until(has('השימוש שלך החודש'), 'מכסה בחודש חדש')).text.includes('מסמכים חדשים: 0 מתוך 1'));
+  await say(ANON, 'צריך ערר על ההחלטה לשחרר את המשיב');
+  await until(has('להכין מסמך חדש?'), 'אפשר שוב להכין מסמך');
+  await g1Stats.update({ trialMonth: thisMonth });
+  console.log('  ✓ המכסה מתאפסת בתחילת חודש');
 
   // מסך המנהל: תעבורה בלבד
   await rejects(call('adminTraffic', {}, lawyerToken), 'PERMISSION_DENIED', 'רק מנהל מערכת רואה פעילות');
@@ -858,6 +876,11 @@ assert.ok(said.text.includes('קובץ אחרון: יש') && said.text.includes(
   assert.equal(await pay({ kind: 'paid', paymentId: 'nope', chargeId: 'c9', amountIls: 49.9 }), 500, 'חיוב לא מוכר נשלח שוב');
   assert.ok((await call('requestDraft', { orgId: g2.guestOrg, caseId: moved.id, instructions: 'ערר על החלטת שחרור, אחרי תשלום' }, anonToken)).draftId);
   assert.equal(await left(), 0);
+  const payerStats = fdb.doc(`userStats/${anonUid}`);
+  const paidMonth = (await payerStats.get()).get('trialMonth');
+  await payerStats.update({ trialMonth: '2020-01' });
+  assert.equal(await left(), 1, 'בחודש חדש חוזר רק החלק החינמי, ולא מה שנקנה ונוצל');
+  await payerStats.update({ trialMonth: paidMonth });
   console.log('  ✓ חבילה: יתרה רק אחרי הודעה מאומתת בסכום הנכון, ופעם אחת');
   const [tab1, tab2] = [await buy('monthly'), await buy('monthly')];
   assert.equal(await pay({ kind: 'paid', paymentId: tab1, chargeId: 'c3', amountIls: 99 }), 500, 'מנוי בלי מזהה לא נרשם כחבילה');

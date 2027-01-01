@@ -7,7 +7,8 @@ import { db, FieldValue } from './firebase';
  *   userLimits/{uid}         מכסה אישית שמנהל המערכת קבע (גוברת על ברירת המחדל)
  *   userGrants/{uid}         מה שנקנה בתשלום. נוסף על מכסת הניסיון (billing/ledger.ts)
  *   userStats/{uid}          מונים: מספרים ותאריכים בלבד, בלי תוכן ובלי שמות
- * בארגון בניסיון (plan = trial) המכסה היא לכל החיים; אצל לקוח רגיל היא חודשית, וברירת המחדל היא בלי הגבלה.
+ * המכסה מתאפסת בתחילת כל חודש קלנדרי (UTC). בארגון בניסיון (plan = trial) מה שנקנה נוסף עליה, ולא מתאפס עד שהוא מנוצל.
+ * אצל לקוח רגיל ברירת המחדל היא בלי הגבלה.
  */
 export const UNITS = ['drafts', 'edits', 'documents'] as const;
 export type Unit = (typeof UNITS)[number];
@@ -54,27 +55,49 @@ export class QuotaError extends HttpsError {
     message: string,
     readonly trial: boolean,
     readonly guest: boolean,
+    /** המכסה נגמרה ותתחדש בתחילת החודש הבא */
+    readonly renews = false,
   ) {
     super('resource-exhausted', message);
   }
 }
 
+export const RENEWS = 'המכסה תתחדש בתחילת החודש הבא.';
 const WORDS: Record<Unit, string> = { drafts: 'המסמכים', edits: 'סבבי התיקונים', documents: 'הקבצים להעלאה' };
 
 export type Counts = Partial<Record<Unit, number>>;
 export interface StatsDoc {
+  /** מה שנוצל החודש בניסיון, ועוד trialBase */
   trial?: Counts;
+  /** כמה ממה שנקנה כבר נוצל לפני החודש הזה */
+  trialBase?: Counts;
+  trialMonth?: string;
   month?: string;
   monthly?: Counts;
   thinRefunded?: boolean;
   wrongSideRefunds?: number;
 }
 
-/** כמה מותר וכמה נוצל. limit = null אומר בלי הגבלה. */
+/**
+ * מוני הניסיון נכון לחודש הנתון. במעבר חודש החלק החינמי מתאפס, ומה שנוצל מעבר לו נרשם כניצול של מה שנקנה.
+ * מונה ישן בלי trialMonth שייך לחודש הפעילות האחרון, ולכן מתאפס גם הוא רק בתחילת החודש הבא.
+ */
+export function trialState(unit: Unit, stats: StatsDoc, month: string, free: number, granted: number): { count: number; base: number } {
+  const count = stats.trial?.[unit] ?? 0;
+  // החזר של יחידה מחודש קודם יכול להוריד את המונה מתחת לבסיס
+  const base = Math.min(stats.trialBase?.[unit] ?? 0, count);
+  if ((stats.trialMonth ?? stats.month ?? month) === month) return { count, base };
+  const bought = Math.min(granted, base + Math.max(0, count - base - free));
+  return { count: bought, base: bought };
+}
+
+/** כמה מותר וכמה נוצל החודש. limit = null אומר בלי הגבלה. */
 export function allowance(unit: Unit, trialOrg: boolean, trial: TrialSettings, own: UserLimits, stats: StatsDoc, month: string, granted: Counts = {}) {
-  const used = trialOrg ? (stats.trial?.[unit] ?? 0) : stats.month === month ? (stats.monthly?.[unit] ?? 0) : 0;
-  if (!trialOrg) return { used, limit: own[unit] };
-  return { used, limit: (own[unit] ?? trial[unit]) + (granted[unit] ?? 0) };
+  if (!trialOrg) return { used: stats.month === month ? (stats.monthly?.[unit] ?? 0) : 0, limit: own[unit] };
+  const free = own[unit] ?? trial[unit];
+  const bought = granted[unit] ?? 0;
+  const { count, base } = trialState(unit, stats, month, free, bought);
+  return { used: count - base, limit: free + Math.max(0, bought - base) };
 }
 
 const currentMonth = () => new Date().toISOString().slice(0, 7);
@@ -107,19 +130,29 @@ async function load(read: Reader, orgId: string | undefined, uid: string, unit: 
   const trial = parseTrial(trialDoc.data());
   const own = parseLimits(limitsDoc.data());
   const stats = (statsDoc.data() ?? {}) as StatsDoc;
-  return { trialOrg, trial, own, stats, ...allowance(unit, trialOrg, trial, own, stats, currentMonth(), grantsDoc.get('granted')) };
+  const granted = (grantsDoc.get('granted') ?? {}) as Counts;
+  const month = currentMonth();
+  const states = UNITS.map((u) => [u, trialState(u, stats, month, own[u] ?? trial[u], granted[u] ?? 0)] as const);
+  const count = Object.fromEntries(states.map(([u, x]) => [u, x.count])) as Record<Unit, number>;
+  const base = Object.fromEntries(states.map(([u, x]) => [u, x.base])) as Record<Unit, number>;
+  const now = allowance(unit, trialOrg, trial, own, stats, month, granted);
+  // מה שאפשר להחזיר: גם יחידה שנקנתה ונוצלה ממש לפני מעבר החודש
+  return { trialOrg, trial, own, stats, granted, month, count, base, refundable: trialOrg ? count[unit] : now.used, ...now };
 }
 
 function verify(s: Awaited<ReturnType<typeof load>>, uid: string, unit: Unit) {
   if (s.own.blocked) throw new QuotaError('השימוש שלך הושהה. אפשר לפנות ל-info@lawtics.co.il', false, isGuest(uid));
   if (isGuest(uid) && !s.trial.enabled) throw new QuotaError('השימוש בלי חשבון מושהה כרגע.', true, true);
   if (s.limit !== null && s.used >= s.limit) {
+    // מכסה של 0 היא חסימה, ולא תתחדש
+    const renews = (s.trialOrg ? (s.own[unit] ?? s.trial[unit]) : s.limit) > 0;
     throw new QuotaError(
       s.trialOrg
-        ? `${WORDS[unit]} שעומדים לרשותך נוצלו. אפשרויות להמשך מופיעות באתר, בדף "התוכנית שלי".`
-        : `${WORDS[unit]} שהוקצו לך החודש נוצלו. אפשר לפנות למנהל המערכת.`,
+        ? `${WORDS[unit]} שעומדים לרשותך נוצלו.${renews ? ` ${RENEWS}` : ''} אפשרויות להמשך מופיעות באתר, בדף "התוכנית שלי".`
+        : `${WORDS[unit]} שהוקצו לך החודש נוצלו.${renews ? ` ${RENEWS}` : ''} אפשר לפנות למנהל המערכת.`,
       s.trialOrg,
       isGuest(uid),
+      renews,
     );
   }
 }
@@ -131,10 +164,24 @@ export async function checkUnit(orgId: string, uid: string, unit: Unit): Promise
   return { left: s.limit === null ? null : s.limit - s.used };
 }
 
+export interface Usage {
+  /** יש תוספת למכסה שלא מתאפסת בתחילת החודש */
+  extra: boolean;
+  units: Record<Unit, { used: number; limit: number | null }>;
+}
+
+/** כמה נוצל וכמה מותר מכל סוג, לתצוגה. בלי ארגון: לפי סוג החשבון. */
+export async function getUsage(orgId: string | undefined, uid: string): Promise<Usage> {
+  const s = await load((r) => r.get(), orgId, uid, 'drafts');
+  const units = Object.fromEntries(UNITS.map((u) => [u, allowance(u, s.trialOrg, s.trial, s.own, s.stats, s.month, s.granted)])) as Usage['units'];
+  return { extra: s.trialOrg && UNITS.some((u) => (s.granted[u] ?? 0) > s.base[u]), units };
+}
+
 /** מה נשאר מכל סוג, לתצוגה */
 export async function checkLeft(orgId: string, uid: string): Promise<Record<Unit, number | null>> {
-  const all = await Promise.all(UNITS.map((u) => load((r) => r.get(), orgId, uid, u)));
-  return Object.fromEntries(UNITS.map((u, i) => [u, all[i].limit === null ? null : Math.max(0, all[i].limit! - all[i].used)])) as Record<Unit, number | null>;
+  const { units } = await getUsage(orgId, uid);
+  const left = ({ used, limit }: Usage['units'][Unit]) => (limit === null ? null : Math.max(0, limit - used));
+  return Object.fromEntries(UNITS.map((u) => [u, left(units[u])])) as Record<Unit, number | null>;
 }
 
 /** קובץ נספר פעם אחת. הסימון נשמר על הרשומה, ולכן עיבוד חוזר שמקדים את הטריגר לא עוקף את המכסה. */
@@ -173,7 +220,7 @@ export async function consumeTrialUnit(orgId: string | undefined, uid: string, u
 export async function refundUnit(orgId: string, uid: string, unit: Unit): Promise<void> {
   await db.runTransaction(async (tx) => {
     const s = await load((r) => tx.get(r), orgId, uid, unit);
-    if (s.used > 0) write(tx, s, uid, unit, -1);
+    if (s.refundable > 0) write(tx, s, uid, unit, -1);
   });
 }
 
@@ -182,7 +229,7 @@ export async function refundWrongSide(orgId: string, uid: string): Promise<boole
   return db.runTransaction(async (tx) => {
     const s = await load((r) => tx.get(r), orgId, uid, 'drafts');
     const n = s.stats.wrongSideRefunds ?? 0;
-    if (s.used <= 0 || n >= 3) return false;
+    if (s.refundable <= 0 || n >= 3) return false;
     write(tx, s, uid, 'drafts', -1);
     tx.set(db.doc(`userStats/${uid}`), { wrongSideRefunds: n + 1 }, { merge: true });
     return true;
@@ -196,7 +243,7 @@ export async function refundWrongSide(orgId: string, uid: string): Promise<boole
 export async function refundThinDraft(orgId: string, uid: string): Promise<boolean> {
   return db.runTransaction(async (tx) => {
     const s = await load((r) => tx.get(r), orgId, uid, 'drafts');
-    if (s.used <= 0 || s.stats.thinRefunded) return false;
+    if (s.refundable <= 0 || s.stats.thinRefunded) return false;
     write(tx, s, uid, 'drafts', -1);
     tx.set(db.doc(`userStats/${uid}`), { thinRefunded: true }, { merge: true });
     return true;
@@ -204,7 +251,7 @@ export async function refundThinDraft(orgId: string, uid: string): Promise<boole
 }
 
 function write(tx: FirebaseFirestore.Transaction, s: Awaited<ReturnType<typeof load>>, uid: string, unit: Unit, by: 1 | -1) {
-  const month = currentMonth();
+  const { month } = s;
   const monthly = s.stats.month === month ? (s.stats.monthly ?? {}) : {};
   const total = ((s.stats as { total?: Counts }).total ?? {}) as Counts;
   const add = (c: Counts) => ({ ...c, [unit]: Math.max(0, (c[unit] ?? 0) + by) });
@@ -214,11 +261,11 @@ function write(tx: FirebaseFirestore.Transaction, s: Awaited<ReturnType<typeof l
       month,
       monthly: add(monthly),
       total: add(total),
-      ...(s.trialOrg ? { trial: add(s.stats.trial ?? {}) } : {}),
+      ...(s.trialOrg ? { trial: add(s.count), trialBase: s.base, trialMonth: month } : {}),
       lastAt: FieldValue.serverTimestamp(),
     },
     // mergeFields ולא merge: מונים של חודש קודם צריכים להימחק ולא להתמזג
-    { mergeFields: ['month', 'monthly', 'total', 'lastAt', ...(s.trialOrg ? ['trial'] : [])] },
+    { mergeFields: ['month', 'monthly', 'total', 'lastAt', ...(s.trialOrg ? ['trial', 'trialBase', 'trialMonth'] : [])] },
   );
 }
 

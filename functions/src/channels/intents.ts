@@ -1,7 +1,7 @@
 import type { CaseKey, CaseRef } from './store';
 
 /** פעולות שאפשר להפעיל בכפתור, בפקודה או במילים */
-export const COMMANDS = ['draft', 'fix', 'docs', 'copy', 'cases', 'newCase', 'status', 'more', 'help', 'human', 'join'] as const;
+export const COMMANDS = ['draft', 'fix', 'docs', 'copy', 'cases', 'newCase', 'status', 'usage', 'more', 'help', 'human', 'join'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 /** פתיחה מנומסת לפני הבקשה עצמה */
@@ -9,6 +9,8 @@ const ASK = '^(?:(?:בבקשה|נא|אפשר|אני רוצה|אני צריך|א�
 const COPY = new RegExp(`${ASK}(?:להעביר|תעבירי?|העבר|העבירי|להעתיק|תעתיקי?|העתק|העתיקי)\\s.*(?:מסמכים|קבצים|הכו?ל|החומר)`);
 const SWITCH = new RegExp(`${ASK}(?:(?:לעבור|תעבור|תעברי|עבור|עברי|נעבור)\\s+(?:אל\\s+ה|ל)תיק|(?:להחליף|תחליפי?|החלף|החליפי)\\s+(?:את\\s+ה)?תיק\\s*$)`);
 const NEW_CASE = new RegExp(`${ASK}(?:לפתוח|תפתחי?|פתח|פתחי|ליצור|תיצור|תיצרי|צור|צרי)\\s+(?:לי\\s+)?תיק(?:\\s+חדש)?(?:\\s*$|\\s+(?:בשם|על שם|שנקרא)\\s|\\s*:)`);
+/** רק שאלה על המכסה עצמה. "כמה זמן נשאר להגיש ערר" היא שאלה על התיק. */
+const USAGE = /^(?:כמה (?:עוד )?(?:(?:מסמכים|תיקונים|סבבי תיקונים|קבצים) )?(?:נשארו?|ניצלתי|נוצלו?)(?: לי)?|(?:מה |כמה )?(?:המכסה|השימוש) שלי|(?:נתוני )?שימוש(?: ומכסה)?|מכסה)$/;
 const DOCS = /^(אילו|איזה|מה ה)\s*(מסמכים|קבצים)(\s.*)?\s(יש|נמצאים|קראת|אצלך|בתיק|שמרת)/;
 
 /** בקשה מוכרת במילים. null: צריך לברר, או שזו בקשה למסמך או לתיקון. */
@@ -20,6 +22,7 @@ export function intent(raw: string): Command | null {
   if (SWITCH.test(text)) return 'cases';
   if (NEW_CASE.test(text)) return 'newCase';
   if (DOCS.test(text)) return 'docs';
+  if (USAGE.test(text)) return 'usage';
   if (/^מה (המצב|הסטטוס)$/.test(text)) return 'status';
   if (/^(עזרה|תפריט|איך זה עובד|איך משתמשים|מה אתה (יודע|יכול)|מה אפשר לעשות)/.test(text)) return 'help';
   return null;

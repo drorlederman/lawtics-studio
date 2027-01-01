@@ -4,7 +4,7 @@ import { writeAudit } from '../lib/audit';
 import { db, FieldValue, Timestamp } from '../lib/firebase';
 import { GUEST_DAYS } from '../lib/guests';
 import { consumeQuota } from '../lib/quota';
-import { getTrial, parseLimits, QuotaError } from '../lib/quotas';
+import { getTrial, parseLimits, QuotaError, RENEWS } from '../lib/quotas';
 import { normalizeEmail } from '../lib/roles';
 import { sendMailNow } from '../mail/send';
 import { newInvite } from '../orgs';
@@ -32,7 +32,7 @@ async function guestKey(): Promise<string> {
   return keyCache;
 }
 
-/** מזהה קבוע לשיחה, שאי אפשר להסיק ממנו את מזהה הטלגרם. קבוע, כדי שמחיקה לא תחדש את הניסיון. */
+/** מזהה קבוע לשיחה, שאי אפשר להסיק ממנו את מזהה הטלגרם. קבוע, כדי שמחיקה לא תחדש את המכסה באמצע החודש. */
 export async function guestUid(channel: Channel, chatId: string): Promise<string> {
   return `guest-${createHmac('sha256', await guestKey()).update(`${channel}:${chatId}`).digest('hex').slice(0, 24)}`;
 }
@@ -41,7 +41,7 @@ export const GUEST_TERMS = (drafts: number, edits: number) =>
   [
     'שלום! אני עוזר להכין מסמכים משפטיים ב-Word. אפשר להתחיל מיד, בלי הרשמה ובלי למסור שם.',
     '',
-    `בלי חשבון אפשר להכין ${drafts === 1 ? 'מסמך אחד' : `${drafts} מסמכים`}, עם ${edits} סבבי תיקונים.`,
+    `בלי חשבון אפשר להכין בכל חודש ${drafts === 1 ? 'מסמך אחד' : `${drafts} מסמכים`}, עם ${edits} סבבי תיקונים.`,
     '',
     'לפני שמתחילים:',
     '1. המסמכים נכתבים בבינה מלאכותית ויכולות להיות בהם טעויות. זה לא ייעוץ משפטי.',
@@ -191,7 +191,7 @@ const JOIN: Button[][] = [[{ text: 'פתיחת חשבון', data: 'join' }]];
  */
 export async function sendQuota(chatId: string, err: QuotaError): Promise<void> {
   if (err.guest && err.trial) {
-    await sendText(chatId, 'מה שאפשר לעשות בלי חשבון נוצל. אפשר לפתוח חשבון באתר, והמסמכים שלך יעברו אליו.', JOIN);
+    await sendText(chatId, `מה שאפשר לעשות בלי חשבון נוצל.${err.renews ? ` ${RENEWS}` : ''} אפשר גם לפתוח חשבון באתר, והמסמכים שלך יעברו אליו.`, JOIN);
     return;
   }
   await sendText(chatId, err.message);

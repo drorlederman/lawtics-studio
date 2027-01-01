@@ -7,7 +7,7 @@ import { writeAudit } from '../lib/audit';
 import { db, FieldValue } from '../lib/firebase';
 import { sweepGuests } from '../lib/guests';
 import { parse } from '../lib/guard';
-import { getTrial, isGuest, parseLimits, UNITS, type Counts } from '../lib/quotas';
+import { allowance, getTrial, isGuest, parseLimits, trialState, UNITS, type Counts, type StatsDoc } from '../lib/quotas';
 import { mailReady } from '../mail/send';
 import { monthKey } from '../lib/usage';
 import { platformAudit, requirePlatformAdmin } from './platform';
@@ -53,6 +53,9 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
     const s = statOf.get(uid);
     const guest = isGuest(uid);
     const inTrial = guest || onTrial.has(uid);
+    const own = parseLimits(limitOf.get(uid));
+    const st = (s?.data() ?? {}) as StatsDoc;
+    const bought = counts(grantOf.get(uid)?.get('granted'));
     return {
       uid,
       guest,
@@ -62,12 +65,13 @@ export const adminTraffic = onCall({ ...callOpts(), memory: '512MiB' }, async (r
       lastAt: Math.max(ms(s?.get('lastAt')) ?? 0, base.lastSignIn ?? 0) || null,
       messages: Number(s?.get('messages') ?? 0),
       total: counts(s?.get('total')),
-      // מה שנספר מול המכסה: בניסיון לכל החיים, אצל לקוח רגיל בחודש הנוכחי
-      used: counts(inTrial ? s?.get('trial') : s?.get('month') === month ? s?.get('monthly') : undefined),
+      // מה שנספר מול המכסה של החודש הנוכחי
+      used: counts(Object.fromEntries(UNITS.map((u) => [u, allowance(u, inTrial, trial, own, st, month, bought).used]))),
       costUsd: Number(usageOf.get(uid)?.get('costUsd') ?? 0),
       ocrPages: Number(usageOf.get(uid)?.get('ocrPages') ?? 0),
-      limits: parseLimits(limitOf.get(uid)),
-      granted: counts(grantOf.get(uid)?.get('granted')),
+      limits: own,
+      // מה שנקנה ועוד לא נוצל בחודשים קודמים
+      granted: counts(Object.fromEntries(UNITS.map((u) => [u, Math.max(0, bought[u] - trialState(u, st, month, own[u] ?? trial[u], bought[u]).base)]))),
       paid: grantOf.get(uid)?.get('paid') === true,
       subscription: subOf.get(uid) ?? null,
     };

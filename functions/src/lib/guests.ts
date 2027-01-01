@@ -4,14 +4,14 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { isEmulator } from '../config';
 import { writeAudit } from './audit';
-import { parseLimits, parseTrial, type Counts, type UserLimits } from './quotas';
+import { parseLimits, parseTrial, trialState, UNITS, type Counts, type StatsDoc, type UserLimits } from './quotas';
 
 /** מרחב אנונימי שלא היה בו שימוש נמחק אחרי הזמן הזה */
 export const GUEST_DAYS = 30;
 
 /**
  * מחיקת המרחב האנונימי: תיקים, מסמכים, טיוטות וקבצים. מוני השימוש נשארים (מספרים בלבד),
- * כדי שמחיקה והתחלה מחדש לא יחדשו את הניסיון החינמי.
+ * כדי שמחיקה והתחלה מחדש לא יחדשו את המכסה לפני תחילת החודש.
  * הרשומה ב-guestDeletions נכתבת יחד עם הניתוק, ולכן מחיקה שנקטעה תושלם בסבב הניקוי.
  */
 export async function deleteGuest(linkId: string, uid: string, idleBefore?: number): Promise<boolean> {
@@ -132,16 +132,23 @@ export async function prepareClaim(tx: FirebaseFirestore.Transaction, org: Fireb
     // מה שכבר נוצל בניסיון, והמכסה שמנהל המערכת קבע, עוברים יחד עם המסמכים.
     // אותו צ'אט לא יכול לפתוח ניסיון נוסף.
     tx.set(guestStats.ref, { claimed: true }, { merge: true });
-    const a = (guestStats.get('trial') ?? {}) as Counts;
-    const b = (myStats.get('trial') ?? {}) as Counts;
     const merged = guestLimits.exists && !paid ? mergeLimits(parseLimits(guestLimits.data()), myLimits.exists ? parseLimits(myLimits.data()) : null) : null;
     const own = merged ?? parseLimits(myLimits.data());
-    const sum = (k: keyof Counts) => mergeUsed(a[k] ?? 0, b[k] ?? 0, own[k] ?? trial[k]);
+    // רק מה שנוצל החודש עובר: המכסה של חודש קודם כבר התאפסה בשני הצדדים
+    const state = (s: FirebaseFirestore.DocumentSnapshot, k: keyof Counts, limits: UserLimits, bought: number) =>
+      trialState(k, (s.data() ?? {}) as StatsDoc, month, limits[k] ?? trial[k], bought);
+    const counters = UNITS.map((k) => {
+      const a = state(guestStats, k, parseLimits(guestLimits.data()), 0);
+      const b = state(myStats, k, parseLimits(myLimits.data()), Number(grants.get(`granted.${k}`) ?? 0));
+      return { k, base: b.base, count: b.base + mergeUsed(a.count - a.base, b.count - b.base, own[k] ?? trial[k]) };
+    });
     const before = myStats.get('carried.month') === month ? Number(myStats.get('carried.usd') ?? 0) : 0;
     tx.set(
       myStats.ref,
       {
-        trial: { drafts: sum('drafts'), edits: sum('edits'), documents: sum('documents') },
+        trial: Object.fromEntries(counters.map((x) => [x.k, x.count])),
+        trialBase: Object.fromEntries(counters.map((x) => [x.k, x.base])),
+        trialMonth: month,
         carried: { month, usd: before + Number(spent.get('costUsd') ?? 0) },
         ...(hadOrgs ? {} : { trialOnly: true }),
         lastAt: FieldValue.serverTimestamp(),

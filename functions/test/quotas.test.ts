@@ -3,15 +3,39 @@ import { GUEST_TERMS } from '../src/channels/guest';
 import { addPlan } from '../src/billing/ledger';
 import { parsePlans } from '../src/billing/plans';
 import { mergeLimits, mergeUsed } from '../src/lib/guests';
-import { allowance, DEFAULT_TRIAL, isGuest, parseLimits, parseTrial } from '../src/lib/quotas';
+import { allowance, trialState, DEFAULT_TRIAL, isGuest, parseLimits, parseTrial } from '../src/lib/quotas';
 
 const none = parseLimits(undefined);
 
 describe('allowance', () => {
   const stats = { trial: { drafts: 1 }, month: '2026-12', monthly: { drafts: 4 } };
-  it('counts a trial for life and falls back to the trial default', () => {
-    expect(allowance('drafts', true, DEFAULT_TRIAL, none, stats, '2027-01')).toEqual({ used: 1, limit: 1 });
-    expect(allowance('edits', true, DEFAULT_TRIAL, none, stats, '2027-01')).toEqual({ used: 0, limit: 3 });
+  it('resets the trial every month, including counters from before the reset existed', () => {
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, stats, '2026-12')).toEqual({ used: 1, limit: 1 });
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, stats, '2027-01')).toEqual({ used: 0, limit: 1 });
+    // פעילות אחרת בחודש החדש לא מקפיאה את המונה הישן
+    const marked = { ...stats, month: '2027-01', trialMonth: '2026-12' };
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, marked, '2027-01')).toEqual({ used: 0, limit: 1 });
+  });
+  it('keeps what was bought across months, and never gives it back after it was used', () => {
+    const bought = { drafts: 3 };
+    // אחד חינם ושניים שנקנו נוצלו בדצמבר: בינואר נשארים אחד חינם ואחד שנקנה
+    const dec = { trial: { drafts: 3 }, trialMonth: '2026-12' };
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, dec, '2026-12', bought)).toEqual({ used: 3, limit: 4 });
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, dec, '2027-01', bought)).toEqual({ used: 0, limit: 2 });
+    // בינואר נוצל רק החינמי, ולכן בפברואר שוב נשארים שניים
+    const jan = { trial: { drafts: 3 }, trialBase: { drafts: 2 }, trialMonth: '2027-01' };
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, jan, '2027-01', bought)).toEqual({ used: 1, limit: 2 });
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, jan, '2027-02', bought)).toEqual({ used: 0, limit: 2 });
+    // גם אחרי כמה חודשים בלי שימוש
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, jan, '2027-09', bought)).toEqual({ used: 0, limit: 2 });
+  });
+  it('a refunded purchase leaves no debt, and a unit returned after the month changed is usable', () => {
+    expect(trialState('drafts', { trial: { drafts: 3 }, trialMonth: '2026-12' }, '2027-01', 1, 0)).toEqual({ count: 0, base: 0 });
+    const returned = { trial: { drafts: 1 }, trialBase: { drafts: 2 }, trialMonth: '2027-01' };
+    expect(allowance('drafts', true, DEFAULT_TRIAL, none, returned, '2027-01', { drafts: 2 })).toEqual({ used: 0, limit: 2 });
+  });
+  it('falls back to the trial default', () => {
+    expect(allowance('edits', true, DEFAULT_TRIAL, none, stats, '2026-12')).toEqual({ used: 0, limit: 3 });
   });
   it('counts a regular user by month, without a limit unless one was set', () => {
     expect(allowance('drafts', false, DEFAULT_TRIAL, none, stats, '2026-12')).toEqual({ used: 4, limit: null });
